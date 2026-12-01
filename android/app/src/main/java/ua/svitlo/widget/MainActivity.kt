@@ -60,6 +60,8 @@ class MainActivity : Activity() {
         off = minutes(prefs.notifOff); on = minutes(prefs.notifOn)
         setContentView(ScrollView(this).apply { addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
+            // The screen starts at the top: without this the first focus goes to the link field and the ScrollView jumps down to it.
+            isFocusableInTouchMode = true; descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS; requestFocus()
             addView(live)
             addView(TextView(this@MainActivity).apply {
                 text = "1. У боті відкрийте графік і скопіюйте посилання «Живий графік у браузері».\n" +
