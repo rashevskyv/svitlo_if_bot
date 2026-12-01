@@ -13,10 +13,15 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
+import android.webkit.WebView
 import com.google.firebase.messaging.FirebaseMessaging
 
-/** One screen: paste the "Живий графік у браузері" link from the bot, press the button, add the widget. */
+/**
+ * One screen: the live schedule page from the bot on top (a tap on the widget or a push opens it),
+ * the settings under it: paste the "Живий графік у браузері" link, press the button, add the widget.
+ */
 class MainActivity : Activity() {
+    private lateinit var live: WebView
     private lateinit var status: TextView
     private lateinit var update: Button
     private lateinit var sched: Switch
@@ -34,6 +39,15 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val prefs = Prefs(this)
         val pad = (16 * resources.displayMetrics.density).toInt()
+        // The bot's /w page is laid out 370 x 240 CSS px; fit it to the screen width.
+        val liveHeight = (resources.displayMetrics.widthPixels - 2 * pad) * 250 / 370
+        live = WebView(this).apply {
+            settings.javaScriptEnabled = true  // the page draws the ring with its own script
+            settings.useWideViewPort = true; settings.loadWithOverviewMode = true
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, liveHeight)
+        }
+        showLive(prefs.link)
         val input = EditText(this).apply { hint = "http://72.56.126.242:8080/w?r=…&q=…"; setText(intent?.dataString ?: prefs.link ?: "") }
         status = TextView(this)
         val save = Button(this).apply { text = "Зберегти"; setOnClickListener { save(input.text.toString().trim()) } }
@@ -46,6 +60,7 @@ class MainActivity : Activity() {
         off = minutes(prefs.notifOff); on = minutes(prefs.notifOn)
         setContentView(ScrollView(this).apply { addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
+            addView(live)
             addView(TextView(this@MainActivity).apply {
                 text = "1. У боті відкрийте графік і скопіюйте посилання «Живий графік у браузері».\n" +
                     "2. Вставте його сюди й натисніть «Зберегти».\n" +
@@ -67,6 +82,18 @@ class MainActivity : Activity() {
             }.start()
         }
         if (intent?.dataString != null) save(intent.dataString!!)
+    }
+
+    /** The page keeps itself fresh while open; reload when the screen comes back, as a push may have changed the schedule. */
+    private var resumed = false
+    override fun onResume() { super.onResume(); if (resumed && live.url != null) live.reload(); resumed = true }
+
+    override fun onDestroy() { live.destroy(); super.onDestroy() }
+
+    private fun showLive(link: String?) {
+        if (link == null || Prefs.topicFor(link) == null) { live.visibility = android.view.View.GONE; return }
+        live.visibility = android.view.View.VISIBLE
+        if (live.url != link) live.loadUrl(link)
     }
 
     private fun minutes(current: Int) = Spinner(this).apply {
@@ -92,6 +119,7 @@ class MainActivity : Activity() {
                 if (old != null && old != topic) FirebaseMessaging.getInstance().unsubscribeFromTopic(old)
                 prefs.link = link; prefs.data = d
                 RingWidget.redraw(this)
+                runOnUiThread { showLive(link) }
                 FirebaseMessaging.getInstance().subscribeToTopic(topic).addOnCompleteListener { t ->
                     status.text = if (t.isSuccessful) "Збережено. Віджет оновлюється сам, коли бот бачить зміну графіка."
                     else "Графік збережено, але push не підключено: ${t.exception?.message}. Спробуйте ще раз."
