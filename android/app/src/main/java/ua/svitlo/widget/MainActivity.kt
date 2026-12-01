@@ -22,6 +22,7 @@ import com.google.firebase.messaging.FirebaseMessaging
  */
 class MainActivity : Activity() {
     private lateinit var live: WebView
+    private lateinit var scroller: ScrollView
     private lateinit var status: TextView
     private lateinit var update: Button
     private lateinit var sched: Switch
@@ -37,6 +38,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        actionBar?.hide()  // Android 15 draws the content under the title bar and it covered the ring
         val prefs = Prefs(this)
         val pad = (16 * resources.displayMetrics.density).toInt()
         // The bot's /w page is laid out 370 x 240 CSS px; fit it to the screen width.
@@ -45,6 +47,10 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true  // the page draws the ring with its own script
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            // The ring must be in view when the page is ready, whatever moved the screen meanwhile.
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) { scroller.scrollTo(0, 0) }
+            }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, liveHeight)
         }
         showLive(prefs.link)
@@ -58,10 +64,15 @@ class MainActivity : Activity() {
         // Notifications: the bot sends them, so they come even when Telegram notifications are off.
         sched = Switch(this).apply { text = "Сповіщати, коли графік оновився"; isChecked = prefs.notifSched }
         off = minutes(prefs.notifOff); on = minutes(prefs.notifOn)
-        setContentView(ScrollView(this).apply { addView(LinearLayout(this@MainActivity).apply {
+        scroller = ScrollView(this).apply {
+            // The content is drawn edge to edge: keep it clear of the status and navigation bars.
+            setOnApplyWindowInsetsListener { v, i -> v.setPadding(0, i.systemWindowInsetTop, 0, i.systemWindowInsetBottom); i }
+        }
+        setContentView(scroller.apply { addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
             // The screen starts at the top: without this the first focus goes to the link field and the ScrollView jumps down to it.
             isFocusableInTouchMode = true; descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS; requestFocus()
+            addView(TextView(this@MainActivity).apply { text = "Світло"; textSize = 22f })
             addView(live)
             addView(TextView(this@MainActivity).apply {
                 text = "1. У боті відкрийте графік і скопіюйте посилання «Живий графік у браузері».\n" +
@@ -75,6 +86,7 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "Перед увімкненням світла" }); addView(on)
             addView(save); addView(status); addView(update)
         }) })
+        scroller.post { scroller.scrollTo(0, 0) }
         status.text = if (prefs.data != null) "Збережено. Віджет оновлюється сам." else ""
         prefs.link?.let { link ->
             Thread {

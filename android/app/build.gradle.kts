@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Raise versionCode for every APK put on the VPS: the app offers an update when the server has a higher one.
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"  // 1.9: no title bar, "Світло" above the graph
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
