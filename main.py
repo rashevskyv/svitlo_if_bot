@@ -270,18 +270,11 @@ async def _check_updates():
             
             now_dt = datetime.now()
 
-            # --- ПЕРЕВІРКА НАГАДУВАННЯ ПРО ВИМКНЕНІ СПОВІЩЕННЯ (РАЗ НА 2 ДОБИ) ---
+            # --- ПЕРЕВІРКА НАГАДУВАННЯ ПРО ВИМКНЕНІ СПОВІЩЕННЯ (ОДИН РАЗ) ---
             if not notif_enabled:
-                should_remind = False
-                if not last_status_rem_str:
-                    should_remind = True
-                else:
-                    try:
-                        last_rem_dt = datetime.fromisoformat(last_status_rem_str)
-                        if (now_dt - last_rem_dt).total_seconds() > 2 * 24 * 3600:
-                            should_remind = True
-                    except: should_remind = True
-                
+                # Нагадуємо лише один раз: далі користувач сам вирішив лишити вимкненими.
+                should_remind = not last_status_rem_str
+
                 if should_remind:
                     from database.db import update_user_status_reminder
                     await update_user_status_reminder(tg_id, now_dt.isoformat())
