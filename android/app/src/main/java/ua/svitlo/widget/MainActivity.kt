@@ -97,16 +97,21 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "Область" }); addView(regionSpin)
             addView(TextView(this@MainActivity).apply { text = "Черга" }); addView(queueSpin)
             addView(TextView(this@MainActivity).apply { text = "Вигляд графіка на віджеті" })
-            addView(Spinner(this@MainActivity).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Коло (Доба)", "Коло (Прогноз)", "Лінія", "Список"))
-                setSelection(prefs.mode)
+            fun picker(items: List<String>, cur: Int, set: (Int) -> Unit) = Spinner(this@MainActivity).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items)
+                setSelection(cur)
                 onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
-                        if (pos != prefs.mode) { prefs.mode = pos; RingWidget.redraw(this@MainActivity) }
+                        if (pos != cur) { set(pos); RingWidget.redraw(this@MainActivity) }
                     }
                     override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
                 }
-            })
+            }
+            val kind = picker(listOf("Доба", "Прогноз (24 год)"), prefs.ringKind) { prefs.ringKind = it }
+            kind.visibility = if (prefs.viewType == 0) android.view.View.VISIBLE else android.view.View.GONE
+            addView(picker(listOf("Коло", "Лінія", "Список"), prefs.viewType) { prefs.viewType = it
+                kind.visibility = if (it == 0) android.view.View.VISIBLE else android.view.View.GONE })
+            addView(kind)
             addView(TextView(this@MainActivity).apply { text = "Або вставте посилання «Живий графік у браузері» з бота:" })
             addView(input)
             addView(TextView(this@MainActivity).apply { text = "\nСповіщення"; textSize = 18f })

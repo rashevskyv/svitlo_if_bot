@@ -95,17 +95,19 @@ class RingWidget : AppWidgetProvider() {
                 val dayNo = Math.floorDiv(m, 1440)
                 val today = now.withZoneSameInstant(Schedule.KYIV).toLocalDate().toString()
                 // "Завтра" button only on the classic ring and only when tomorrow is published.
-                val canTomorrow = prefs.mode == 0 && data.published(dayNo + 1)
+                val canTomorrow = data.published(dayNo + 1)
                 val tomorrow = canTomorrow && prefs.tomorrowOn == today
-                v.setViewVisibility(R.id.tomorrow, if (canTomorrow) View.VISIBLE else View.GONE)
-                v.setTextViewText(R.id.tomorrow, if (tomorrow) "⇄ Сьогодні" else "⇄ Завтра")
-                v.setOnClickPendingIntent(R.id.tomorrow, PendingIntent.getBroadcast(context, 2,
+                val doba = prefs.viewType == 0 && prefs.ringKind == 0
+                // Disabled (grey, no click) until tomorrow is published.
+                v.setViewVisibility(R.id.tomorrow, if (doba) View.VISIBLE else View.GONE)
+                v.setTextViewText(R.id.tomorrow, if (!canTomorrow) "Завтра: графіка ще немає" else if (tomorrow) "⇄ Сьогодні" else "⇄ Завтра")
+                v.setTextColor(R.id.tomorrow, context.getColor(if (canTomorrow) R.color.fg else R.color.muted))
+                if (canTomorrow) v.setOnClickPendingIntent(R.id.tomorrow, PendingIntent.getBroadcast(context, 2,
                     Intent(context, RingWidget::class.java).setAction(ACTION_TOGGLE), PendingIntent.FLAG_IMMUTABLE))
-                v.setImageViewBitmap(R.id.ring, when (prefs.mode) {
-                    1 -> ring(data, m, night, dynamic = true)
-                    2 -> lineView(data, m, night)
-                    3 -> listView(data, m, night)
-                    else -> ring(data, m, night, offset = if (tomorrow) 1 else 0)
+                v.setImageViewBitmap(R.id.ring, when (prefs.viewType) {
+                    1 -> lineView(data, m, night)
+                    2 -> listView(data, m, night)
+                    else -> ring(data, m, night, dynamic = prefs.ringKind == 1, offset = if (tomorrow && doba) 1 else 0)
                 })
                 icon(v, R.id.status, c)
                 v.setInt(R.id.bar, "setBackgroundColor", COL[c])
@@ -199,31 +201,33 @@ class RingWidget : AppWidgetProvider() {
             return b
         }
 
-        /** "Список", as the bot: outage intervals (off and possible) with duration, today, then tomorrow when published. */
+        private fun dur(mins: Int) = if (mins >= 60) "${mins / 60} год" + (if (mins % 60 > 0) " ${mins % 60} хв" else "") else "$mins хв"
+
+        /** "Список", as the desktop window: outage intervals per published day, with the total without power. */
         fun listView(d: Schedule, m: Int, night: Boolean): Bitmap {
             val day = Math.floorDiv(m, 1440)
             val date = java.time.Instant.ofEpochSecond(d.t).atZone(Schedule.KYIV).toLocalDate().plusDays(day.toLong())
             val f = DateTimeFormatter.ofPattern("dd.MM.yyyy")
-            val rows = ArrayList<Pair<String, Int>>()  // text, kind: 0 header, 1 interval, 2 note
+            val rows = ArrayList<Pair<String, Int>>()  // text, colour (0 = plain text)
             fun add(dn: Int, title: String) {
-                rows.add("$title • ${date.plusDays((dn - day).toLong()).format(f)}" to 0)
                 val iv = d.outages(dn)
-                if (iv.isEmpty()) rows.add((if (d.published(dn)) "Можливих відключень не знайдено" else "Дані графіка відсутні") to 2)
-                for (x in iv) {
-                    val mins = x[1] - x[0]
-                    rows.add("${hm(x[0])} — ${hm(x[1] % 1440)}   ${mins / 60} год" + (if (mins % 60 > 0) " ${mins % 60} хв" else "") to 1)
-                }
-                if (d.partial(dn)) rows.add("Дані часткові" to 2)
+                val off = iv.filter { it[2] == 2 }.sumOf { it[1] - it[0] }
+                rows.add("$title ${date.plusDays((dn - day).toLong()).format(f)}" + (if (off > 0) " · без світла ${dur(off)}" else "") to 0)
+                if (!d.published(dn)) rows.add("Дані графіка відсутні" to 1)
+                else if (iv.isEmpty()) rows.add("Відключень не заплановано" to 0xFF2E7D32.toInt())
+                for (x in iv) rows.add("${hm(x[0])} — ${hm(x[1] % 1440)}   ${dur(x[1] - x[0])}" + (if (x[2] == 3) "  (можливо)" else "") to
+                    if (x[2] == 3) 0xFF0288D1.toInt() else 0xFFC2185B.toInt())
             }
             add(day, "Сьогодні")
             if (d.published(day + 1)) add(day + 1, "Завтра")
-            val shown = if (rows.size > 14) rows.take(13) + ("…" to 2) else rows  // ponytail: cap keeps the text readable
+            val shown = if (rows.size > 14) rows.take(13) + ("…" to 1) else rows  // ponytail: cap keeps the text readable
             val (b, c, p) = card(440, 20 + shown.size * 32, night)
             val fg = p.color
-            shown.forEachIndexed { i, (text, kind) ->
+            shown.forEachIndexed { i, (text, col) ->
                 p.style = Paint.Style.FILL; p.textSize = 22f
-                p.color = if (kind == 1) 0xFFC2185B.toInt() else fg
-                p.typeface = if (kind == 2) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
+                p.color = if (col == 0 || col == 1) fg else col
+                p.typeface = if (col == 0 && !text.startsWith("Відключень")) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                if (col == 0 && text.startsWith("Відключень")) p.color = 0xFF2E7D32.toInt()
                 c.drawText(text, 20f, 36f + i * 32f, p)
             }
             return b
@@ -261,7 +265,7 @@ class RingWidget : AppWidgetProvider() {
             for (i in 0 until 24) { val (x, y) = pt(i * 60f + 30, 80f); c.drawText("%02d".format(i), x, y + 4f, text) }
             // Hour dividers and the midnight bar are gaps: cut them out so the home screen shows through.
             p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-            for (i in 0 until 24) line(i * 60f, 60f, 100f, .8f)
+            for (i in 0 until 24) { line(i * 60f, 60f, 100f, .8f); line(i * 60f + 30f, 60f, 100f, .4f) }  // hour gaps all equal, half-hour gaps thinner
             line(0f, 55f, 105f, 4f)
             p.xfermode = null
             val cm = Math.floorMod(m, 1440).toFloat()
