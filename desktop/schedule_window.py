@@ -23,6 +23,11 @@ ICONS = "Segoe MDL2 Assets"
 HEADER, TABS, FOOT = 46, 40, 30
 
 
+def hms(delta):
+    t = max(int(delta.total_seconds()), 0)
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}"
+
+
 def hm(i):
     return f"{i * 30 // 60 % 24:02d}:{i * 30 % 60:02d}"
 
@@ -55,6 +60,8 @@ class ScheduleWindow:
         self.drag = None
         self.day = 0  # 0 today, 1 tomorrow
         self._after = None
+        self._minute = ""
+        self.dyn = []  # (canvas text item, now -> text): the only things that change every second
         self.cache = {}
 
     # ---- lifecycle ----
@@ -103,7 +110,13 @@ class ScheduleWindow:
     def tick(self):
         if not (self.win and self.win.winfo_viewable()):
             return
-        self.draw()
+        now = datetime.now()
+        if now.strftime("%H%M") != self._minute:  # everything but the seconds changes once a minute
+            self._minute = now.strftime("%H%M")
+            self.draw()
+        else:
+            for item, fn in self.dyn:
+                self.cv.itemconfigure(item, text=fn(now))
         if self._after:
             self.win.after_cancel(self._after)
         self._after = self.win.after(1000, self.tick)
@@ -183,6 +196,7 @@ class ScheduleWindow:
         cv = self.cv
         cv.delete("all")
         self.hits = []
+        self.dyn = []
         W, H = cv.winfo_width(), cv.winfo_height()
         if W < 50:
             return
@@ -230,7 +244,8 @@ class ScheduleWindow:
 
         # footer: legend + live time
         fy = H - FOOT / 2
-        cv.create_text(16, fy, anchor="w", text=f"Станом на {now:%H:%M:%S}", font=(FONT, 8), fill=MUTED)
+        clock = lambda n: f"Станом на {n:%H:%M:%S}"
+        self.dyn.append((cv.create_text(16, fy, anchor="w", text=clock(now), font=(FONT, 8), fill=MUTED), clock))
         if W > 480:
             x = 150
             for s in ("on", "off", "possible"):
@@ -267,9 +282,9 @@ class ScheduleWindow:
             cv.create_text(cx, cy - inner * 0.08, text=STATE[state], font=(FONT, max(9, int(inner / 9)), "bold"),
                            fill=RING[state] if state != "unknown" else MUTED)
             if when:
-                left = int((when - now).total_seconds())
-                cv.create_text(cx, cy + inner * 0.22, text=f"{left // 3600}:{left % 3600 // 60:02d}:{left % 60:02d}",
-                               font=(FONT, max(14, int(inner / 4.2)), "bold"), fill=TEXT)
+                cd = lambda n: hms(when - n)
+                self.dyn.append((cv.create_text(cx, cy + inner * 0.22, text=cd(now),
+                                                font=(FONT, max(14, int(inner / 4.2)), "bold"), fill=TEXT), cd))
                 cv.create_text(cx, cy + inner * 0.5, text=f"до {when:%H:%M} ({'увімк.' if nxt == 'on' else 'вимк.'})",
                                font=(FONT, max(8, int(inner / 11))), fill=MUTED)
         else:
@@ -330,9 +345,13 @@ class ScheduleWindow:
                            font=(FONT, int(max(13, min(20, rh / 3))), "bold"), fill="#FFFFFF")
             sub = "Можливі інтервали" if st == "possible" else "Відключення"
             if active:
-                left = int((datetime.combine(now.date(), datetime.min.time()) + timedelta(minutes=30 * e) - now).total_seconds())
-                sub += f" · лишилось {left // 3600}:{left % 3600 // 60:02d}:{left % 60:02d}"
-            cv.create_text(30, y + rh * 0.74, anchor="w", text=sub, font=(FONT, 9), fill="#FFE0EC")
+                end = datetime.combine(now.date(), datetime.min.time()) + timedelta(minutes=30 * e)
+                text = lambda n, sub=sub, end=end: f"{sub} · лишилось {hms(end - n)}"
+            else:
+                text = None
+            item = cv.create_text(30, y + rh * 0.74, anchor="w", text=text(now) if text else sub, font=(FONT, 9), fill="#FFE0EC")
+            if text:
+                self.dyn.append((item, text))
             bw = 64
             self.rr(W - 30 - bw, y + rh / 2 - 13, W - 30, y + rh / 2 + 13, 8, "#FFFFFF")
             cv.create_text(W - 30 - bw / 2, y + rh / 2, text=dur(e - s), font=(FONT, 9, "bold"), fill=PILL[st])
