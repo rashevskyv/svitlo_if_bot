@@ -21,17 +21,19 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
-import android.webkit.WebView
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import com.google.firebase.messaging.FirebaseMessaging
 import java.time.ZonedDateTime
 
 /**
- * Four tabs on a dark screen. Графік: the live schedule from the bot and, under it, the widget view buttons
- * (Коло | Лінія | Список, and for Коло Доба | Прогноз). Вигляд: widget preview and update. Черга: region, queue,
- * link override, save. Сповіщення: the notification settings.
+ * Three tabs on a dark screen, switched by a tap or by swiping. Графік: the widget itself (same RemoteViews, so it is
+ * exactly what the home screen shows, with the Завтра switch) and under it the view buttons (Коло | Лінія | Список, and
+ * for Коло Доба | Прогноз); help and the update button at the bottom. Черга: region, queue, link override, save.
+ * Сповіщення: the notification settings.
  */
 class MainActivity : Activity() {
-    private lateinit var live: WebView
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var graphScroll: ScrollView
     private lateinit var status: TextView
     private lateinit var update: TextView
@@ -116,10 +118,12 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
     }
 
+    private var cur = 0
+
     private fun select(i: Int) {
         pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
         tabs.forEachIndexed { k, t -> t.setTextColor(if (k == i) ACCENT else MUTED); t.typeface = if (k == i) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT }
-        if (i == 1) refreshPreview()
+        cur = i
     }
 
     private fun showUpdate() {
@@ -132,7 +136,14 @@ class MainActivity : Activity() {
         previewBox.removeAllViews()
         try {
             val (rv, _) = RingWidget.views(this, ZonedDateTime.now(Schedule.KYIV))
-            previewBox.addView(rv.apply(this, previewBox))
+            val v = rv.apply(this, previewBox)
+            previewBox.addView(v)
+            // The Завтра switch works here too: the widget's own click sends a broadcast, so flip it directly.
+            v.findViewById<View>(R.id.tomorrow)?.takeIf { it.hasOnClickListeners() }?.setOnClickListener {
+                val p = Prefs(this); val today = ZonedDateTime.now(Schedule.KYIV).toLocalDate().toString()
+                p.tomorrowOn = if (p.tomorrowOn == today) null else today
+                RingWidget.redraw(this); refreshPreview()
+            }
         } catch (e: Exception) { /* no preview is better than a crash */ }
     }
 
@@ -141,18 +152,6 @@ class MainActivity : Activity() {
         actionBar?.hide()  // Android 15 draws the content under the title bar
         window.statusBarColor = BG; window.navigationBarColor = CARD
         val prefs = Prefs(this)
-        // The bot's /w page is laid out 370 x 240 CSS px; fit it to the screen width.
-        val liveHeight = (resources.displayMetrics.widthPixels - dp(32)) * 250 / 370
-        live = WebView(this).apply {
-            settings.javaScriptEnabled = true  // the page draws the ring with its own script
-            settings.useWideViewPort = true; settings.loadWithOverviewMode = true
-            setBackgroundColor(Color.TRANSPARENT)
-            webViewClient = object : android.webkit.WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) { graphScroll.scrollTo(0, 0) }
-            }
-            layoutParams = LinearLayout.LayoutParams(-1, liveHeight)
-        }
-        showLive(prefs.link)
         status = label("", 13f, MUTED).apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
         input = EditText(this).apply {
             hint = "http://72.56.126.242:8080/w?r=…&q=…"; setText(intent?.dataString ?: prefs.link ?: "")
@@ -171,7 +170,7 @@ class MainActivity : Activity() {
         update = button("⬆ Оновити застосунок") { status.text = Updater.install(this@MainActivity) }.apply { visibility = View.GONE }
         previewBox = FrameLayout(this).apply {
             background = rounded(0xFF5B8DB8.toInt(), 16); setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(-1, dp(170))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(210)).apply { bottomMargin = dp(12) }
         }
         // Notifications: the bot sends them, so they come even when Telegram notifications are off.
         sched = Switch(this).apply {
@@ -183,24 +182,21 @@ class MainActivity : Activity() {
         off = dark(minutes(prefs.notifOff)); on = dark(minutes(prefs.notifOn))
 
         // Widget view buttons: apply to the widget at once.
-        val kind = segmented(listOf("Доба", "Прогноз"), prefs.ringKind, 14f, 8) { prefs.ringKind = it; RingWidget.redraw(this) }
+        val kind = segmented(listOf("Доба", "Прогноз"), prefs.ringKind, 14f, 8) { prefs.ringKind = it; RingWidget.redraw(this); refreshPreview() }
             .apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10); visibility = if (prefs.viewType == 0) View.VISIBLE else View.GONE }
         val type = segmented(listOf("Коло", "Лінія", "Список"), prefs.viewType, 16f, 12) {
-            prefs.viewType = it; kind.visibility = if (it == 0) View.VISIBLE else View.GONE; RingWidget.redraw(this)
+            prefs.viewType = it; kind.visibility = if (it == 0) View.VISIBLE else View.GONE; RingWidget.redraw(this); refreshPreview()
         }
         val queueName = Schedule.parse(prefs.data)?.q
 
         pages += page(
             label("Світло" + (queueName?.let { " · черга $it" } ?: ""), 22f, TEXT, true),
-            live,
-            card(label("Вигляд на віджеті"), type, kind).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12) },
-        ).also { graphScroll = it }
-        pages += page(
-            card(label("Так виглядає віджет"), previewBox),
+            previewBox,
+            card(label("Вигляд"), type, kind).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12) },
             card(label("Як додати віджет", 14f, TEXT, true),
-                label("Утримуйте пусте місце на головному екрані, виберіть «Віджети» і перетягніть «Світло». Найкращий розмір 4 × 2. Вигляд обирається на вкладці «Графік».")),
+                label("Утримуйте пусте місце на головному екрані, виберіть «Віджети» і перетягніть «Світло». Найкращий розмір 4 × 2.")),
             update,
-        )
+        ).also { graphScroll = it }
         pages += page(
             card(label("Область"), regionSpin, label("Черга"), queueSpin),
             card(label("Або вставте посилання «Живий графік у браузері» з бота"), input),
@@ -212,14 +208,14 @@ class MainActivity : Activity() {
         )
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setBackgroundColor(CARD)
-            listOf("Графік", "Вигляд", "Черга", "Сповіщення").forEachIndexed { i, t ->
+            listOf("Графік", "Черга", "Сповіщення").forEachIndexed { i, t ->
                 addView(TextView(this@MainActivity).apply {
                     text = t; textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(14)); tag = "tab$i"
                     setOnClickListener { select(i) }
                 }.also { tabs += it }, LinearLayout.LayoutParams(0, -2, 1f))
             }
         }
-        val body = FrameLayout(this).apply { pages.forEach { addView(it) } }
+        val body = SwipeFrame(this) { d -> select((cur + d).coerceIn(0, pages.size - 1)) }.apply { pages.forEach { addView(it) } }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(BG)
             // The content is drawn edge to edge: keep it clear of the status and navigation bars.
@@ -228,7 +224,7 @@ class MainActivity : Activity() {
             isFocusableInTouchMode = true; descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS; requestFocus()
             addView(body, LinearLayout.LayoutParams(-1, 0, 1f)); addView(status); addView(bar)
         })
-        select(0)
+        select(0); refreshPreview()
         status.text = if (prefs.data != null) "Збережено. Віджет оновлюється сам." else ""
         Thread {
             val v = Updater.latest(prefs.link ?: Prefs.DEFAULT_BASE)
@@ -238,17 +234,10 @@ class MainActivity : Activity() {
         if (intent?.dataString != null) save(intent.dataString!!)
     }
 
-    /** The page keeps itself fresh while open; reload when the screen comes back, as a push may have changed the schedule. */
-    private var resumed = false
-    override fun onResume() { super.onResume(); if (resumed && live.url != null) live.reload(); resumed = true }
-
-    override fun onDestroy() { live.destroy(); super.onDestroy() }
-
-    private fun showLive(link: String?) {
-        if (link == null || Prefs.topicFor(link) == null) { live.visibility = View.GONE; return }
-        live.visibility = View.VISIBLE
-        if (live.url != link) live.loadUrl(link)
-    }
+    /** The graph is redrawn every 30 s and when the screen comes back (a push may have changed the schedule). */
+    private val tick = object : Runnable { override fun run() { refreshPreview(); handler.postDelayed(this, 30_000) } }
+    override fun onResume() { super.onResume(); tick.run() }
+    override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
 
     private fun serverBase(prefs: Prefs) = prefs.link?.let { Uri.parse(it).buildUpon().path("").clearQuery().build().toString() } ?: Prefs.DEFAULT_BASE
 
@@ -309,7 +298,7 @@ class MainActivity : Activity() {
                 if (old != null && old != topic) FirebaseMessaging.getInstance().unsubscribeFromTopic(old)
                 prefs.link = link; prefs.data = d
                 RingWidget.redraw(this)
-                runOnUiThread { showLive(link) }
+                runOnUiThread { refreshPreview() }
                 FirebaseMessaging.getInstance().subscribeToTopic(topic).addOnCompleteListener { t ->
                     status.text = if (t.isSuccessful) "Збережено. Віджет оновлюється сам, коли бот бачить зміну графіка."
                     else "Графік збережено, але push не підключено: ${t.exception?.message}. Спробуйте ще раз."
@@ -326,5 +315,29 @@ class MainActivity : Activity() {
             } catch (e: Exception) { "Помилка: ${e.message}" }
             runOnUiThread { status.text = msg }
         }.start()
+    }
+}
+
+/** Horizontal swipe between the pages: a mostly sideways drag of 80 dp or more calls [onSwipe] with +1 (next) or -1. */
+class SwipeFrame(context: android.content.Context, private val onSwipe: (Int) -> Unit) : FrameLayout(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val need = 80 * resources.displayMetrics.density
+    private var x0 = 0f; private var y0 = 0f; private var dragging = false
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y; dragging = false }
+            MotionEvent.ACTION_MOVE -> if (!dragging && Math.abs(e.x - x0) > slop * 2 && Math.abs(e.x - x0) > 2 * Math.abs(e.y - y0)) dragging = true
+        }
+        return dragging
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_UP && dragging) {
+            val dx = e.x - x0
+            if (Math.abs(dx) >= need) onSwipe(if (dx < 0) 1 else -1)
+        }
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) dragging = false
+        return true
     }
 }
