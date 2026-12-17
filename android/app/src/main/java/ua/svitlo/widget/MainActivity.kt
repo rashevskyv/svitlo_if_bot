@@ -45,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var regionSpin: Spinner
     private lateinit var queueSpin: Spinner
     private val pages = ArrayList<View>()
+    internal lateinit var pager: SwipeFrame
+    private lateinit var indicator: View
     private val tabs = ArrayList<TextView>()
     private var regions = listOf<Pair<Pair<String, String>, List<String>>>()  // ((id, name), queues)
     private var wantQueue: String? = null
@@ -106,7 +108,7 @@ class MainActivity : Activity() {
     }
 
     private fun page(vararg views: View) = ScrollView(this).apply {
-        isFillViewport = false; visibility = View.GONE
+        isFillViewport = false
         addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)); views.forEach { addView(it) }
         })
@@ -128,10 +130,12 @@ class MainActivity : Activity() {
 
     private lateinit var forecastHelp: View
 
-    private fun select(i: Int) {
-        pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
+    /** Called for every frame of a swipe or animation: the indicator follows the pager, the nearest tab is lit. */
+    private fun onPage(p: Float) {
+        val tw = tabs.firstOrNull()?.width ?: 0
+        indicator.translationX = p * tw
+        val i = Math.round(p); cur = i
         tabs.forEachIndexed { k, t -> t.setTextColor(if (k == i) ACCENT else MUTED); t.typeface = if (k == i) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT }
-        cur = i
     }
 
     internal fun showUpdate() {
@@ -233,16 +237,28 @@ class MainActivity : Activity() {
             card(sched, label("Перед вимкненням світла"), off, label("Перед увімкненням світла"), on),
             button("Зберегти") { saveFromForm(prefs) },
         )
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(CARD)
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             listOf("Графік", "Черга", "Сповіщення").forEachIndexed { i, t ->
                 addView(TextView(this@MainActivity).apply {
                     text = t; textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(14)); tag = "tab$i"
-                    setOnClickListener { select(i) }
+                    setOnClickListener { pager.goTo(i, true) }
                 }.also { tabs += it }, LinearLayout.LayoutParams(0, -2, 1f))
             }
         }
-        val body = SwipeFrame(this) { d -> select((cur + d).coerceIn(0, pages.size - 1)) }.apply { pages.forEach { addView(it) } }
+        indicator = View(this).apply { background = rounded(ACCENT, 2) }
+        val bar = FrameLayout(this).apply {
+            setBackgroundColor(CARD)
+            addView(tabRow, FrameLayout.LayoutParams(-1, -2))
+            addView(indicator, FrameLayout.LayoutParams(0, dp(3), Gravity.TOP or Gravity.START))
+            // The indicator is one tab wide and slides with the pager.
+            addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+                val w = (r - l) / 3; if (indicator.layoutParams.width != w) { indicator.layoutParams.width = w; indicator.requestLayout() }
+                indicator.post { onPage(pager.pos) }
+            }
+        }
+        pager = SwipeFrame(this) { p -> onPage(p) }.apply { pages.forEach { addView(it) } }
+        val body = pager
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(BG)
             // The content is drawn edge to edge: keep it clear of the status and navigation bars.
@@ -251,7 +267,7 @@ class MainActivity : Activity() {
             isFocusableInTouchMode = true; descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS; requestFocus()
             addView(body, LinearLayout.LayoutParams(-1, 0, 1f)); addView(status); addView(bar); addView(updateBar)
         })
-        select(0); refreshPreview()
+        pager.goTo(0, false); refreshPreview()
         status.text = if (prefs.data != null) "Збережено. Віджет оновлюється сам." else ""
         Thread {
             val v = Updater.latest(prefs.link ?: Prefs.DEFAULT_BASE)
@@ -345,26 +361,60 @@ class MainActivity : Activity() {
     }
 }
 
-/** Horizontal swipe between the pages: a mostly sideways drag of 80 dp or more calls [onSwipe] with +1 (next) or -1. */
-class SwipeFrame(context: android.content.Context, private val onSwipe: (Int) -> Unit) : FrameLayout(context) {
+/**
+ * Horizontal pager: the pages sit side by side (translationX), follow the finger while dragging and settle with a
+ * 280 ms decelerating animation, like a tap on a tab ([goTo] with animate = true). [onPos] gets the position in pages.
+ */
+class SwipeFrame(context: android.content.Context, private val onPos: (Float) -> Unit) : FrameLayout(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val need = 80 * resources.displayMetrics.density
-    private var x0 = 0f; private var y0 = 0f; private var dragging = false
+    private var x0 = 0f; private var y0 = 0f; private var start = 0f; private var dragging = false
+    private var tracker: android.view.VelocityTracker? = null
+    internal var anim: android.animation.ValueAnimator? = null
+    var pos = 0f; private set
+    /** True while a settle animation runs (a tap or the end of a swipe used the animated path). */
+    val animating get() = anim?.isRunning == true
+
+    fun goTo(page: Int, animate: Boolean) {
+        anim?.cancel()
+        val t = page.coerceIn(0, maxOf(childCount - 1, 0)).toFloat()
+        if (!animate) { set(t); return }
+        anim = android.animation.ValueAnimator.ofFloat(pos, t).apply {
+            duration = 280; interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { set(it.animatedValue as Float) }; start()
+        }
+    }
+
+    private fun set(p: Float) {
+        pos = p
+        for (i in 0 until childCount) getChildAt(i).translationX = (i - p) * width
+        onPos(p)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); set(pos) }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y; dragging = false }
-            MotionEvent.ACTION_MOVE -> if (!dragging && Math.abs(e.x - x0) > slop * 2 && Math.abs(e.x - x0) > 2 * Math.abs(e.y - y0)) dragging = true
+            MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y; dragging = false; anim?.cancel() }
+            MotionEvent.ACTION_MOVE -> if (!dragging && Math.abs(e.x - x0) > slop * 2 && Math.abs(e.x - x0) > 2 * Math.abs(e.y - y0)) {
+                dragging = true; x0 = e.x; start = pos; tracker = android.view.VelocityTracker.obtain()
+            }
         }
         return dragging
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked == MotionEvent.ACTION_UP && dragging) {
-            val dx = e.x - x0
-            if (Math.abs(dx) >= need) onSwipe(if (dx < 0) 1 else -1)
+        if (!dragging) return true
+        tracker?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> set((start - (e.x - x0) / maxOf(width, 1)).coerceIn(0f, (childCount - 1).toFloat()))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                tracker?.computeCurrentVelocity(1000); val vx = tracker?.xVelocity ?: 0f
+                tracker?.recycle(); tracker = null; dragging = false
+                val dx = e.x - x0; val p0 = Math.round(start)
+                goTo(p0 + if (dx < -need || vx < -900) 1 else if (dx > need || vx > 900) -1 else 0, true)
+            }
         }
-        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) dragging = false
         return true
     }
 }
