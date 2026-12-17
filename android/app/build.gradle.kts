@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Raise versionCode for every APK put on the VPS: the app offers an update when the server has a higher one.
-        versionCode = 21
-        versionName = "3.0"  // 3.0: bigger ring, status card fills the widget width
+        versionCode = 22
+        versionName = "3.1"  // 3.1: update button shows download progress; 3.0: bigger widget ring
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

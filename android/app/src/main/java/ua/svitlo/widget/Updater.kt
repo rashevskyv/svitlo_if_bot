@@ -1,13 +1,13 @@
 package ua.svitlo.widget
 
 import android.app.DownloadManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,6 +18,8 @@ import java.net.URL
  * so the app downloads the APK and the system asks the user to confirm.
  */
 object Updater {
+    @Volatile var state: UpdateState = UpdateState.Idle
+
     private const val DAY_MS = 12 * 3600 * 1000L
 
     private fun base(link: String) = Uri.parse(link).buildUpon().path("/w/app/").clearQuery().build().toString()
@@ -56,23 +58,37 @@ object Updater {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return "Дозвольте «Світлу» встановлювати застосунки й натисніть «Оновити» ще раз."
         }
-        val dm = context.getSystemService(DownloadManager::class.java)
+        val app = context.applicationContext
+        val dm = app.getSystemService(DownloadManager::class.java)
         val id = dm.enqueue(DownloadManager.Request(Uri.parse(base(link) + "svitlo-widget.apk"))
             .setTitle("Світло: оновлення")
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, "svitlo-widget-${System.currentTimeMillis()}.apk"))
-        val app = context.applicationContext
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
-                if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return
-                app.unregisterReceiver(this)
-                val uri = dm.getUriForDownloadedFile(id) ?: return
-                app.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        state = UpdateState.Downloading(0, -1)
+        // DownloadManager downloads in the system, so the screen turning off does not stop it; this loop only reads its progress.
+        val h = Handler(Looper.getMainLooper())
+        h.post(object : Runnable {
+            override fun run() {
+                val next = dm.query(DownloadManager.Query().setFilterById(id))?.use { q ->
+                    if (!q.moveToFirst()) UpdateState.Error
+                    else UpdateState.fromDownload(q.getInt(q.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                        q.getLong(q.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                        q.getLong(q.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)))
+                } ?: UpdateState.Error
+                state = next
+                when (next) {
+                    UpdateState.Installing -> {
+                        val uri = dm.getUriForDownloadedFile(id)
+                        if (uri == null) state = UpdateState.Error
+                        else app.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                        // the installer is on screen now; if the user cancels it the button is usable again
+                        h.postDelayed({ if (state == UpdateState.Installing) state = UpdateState.Idle }, 20_000)
+                    }
+                    is UpdateState.Downloading -> h.postDelayed(this, 300)
+                    else -> {}
+                }
             }
-        }
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-        else app.registerReceiver(receiver, filter)
-        return "Завантажую оновлення…"
+        })
+        return ""
     }
 }

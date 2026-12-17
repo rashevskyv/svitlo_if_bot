@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var graphScroll: ScrollView
     private lateinit var status: TextView
     private lateinit var updateBar: View
+    internal val updateBtn by lazy { UpdateButton(this) }
     private lateinit var previewBox: FrameLayout
     private lateinit var input: EditText
     private lateinit var sched: Switch
@@ -183,7 +184,9 @@ class MainActivity : Activity() {
         // Fixed bar under the tabs, outside the pager: the same on every tab, only when an update exists.
         updateBar = LinearLayout(this).apply {
             setBackgroundColor(CARD); setPadding(dp(16), 0, dp(16), dp(12))
-            addView(button("⬆ Оновити застосунок") { status.text = Updater.install(this@MainActivity) }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = 0 })
+            addView(updateBtn.apply {
+                setOnClickListener { if (!Updater.state.busy) { status.text = Updater.install(this@MainActivity); updateBtn.state = Updater.state } }
+            }, LinearLayout.LayoutParams(-1, dp(52)))
             visibility = if (Updater.available(this@MainActivity)) View.VISIBLE else View.GONE
         }
         previewBox = FrameLayout(this).apply {
@@ -279,8 +282,9 @@ class MainActivity : Activity() {
 
     /** The graph is redrawn every 30 s and when the screen comes back (a push may have changed the schedule). */
     private val tick = object : Runnable { override fun run() { refreshPreview(); handler.postDelayed(this, 30_000) } }
-    override fun onResume() { super.onResume(); tick.run() }
-    override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
+    private val progress = object : Runnable { override fun run() { updateBtn.state = Updater.state; handler.postDelayed(this, 250) } }
+    override fun onResume() { super.onResume(); tick.run(); progress.run() }
+    override fun onPause() { handler.removeCallbacks(tick); handler.removeCallbacks(progress); super.onPause() }
 
     private fun serverBase(prefs: Prefs) = prefs.link?.let { Uri.parse(it).buildUpon().path("").clearQuery().build().toString() } ?: Prefs.DEFAULT_BASE
 
