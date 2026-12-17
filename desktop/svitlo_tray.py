@@ -107,24 +107,27 @@ def fmt_left(delta):
 
 
 def icon_text(delta):
+    """Whole hours, then one ' per quarter of an hour (rounded to 15 min): 2:17 -> 2', 2:35 -> 2'', 2:50 -> 3."""
     if delta is None:
         return "∞"
-    m = int(delta.total_seconds() // 60)
-    if m < 60:
-        return f"{m}м"
-    h = m / 60
-    return f"{h:.1f}" if h < 10 else str(int(h))
+    q = round(delta.total_seconds() / 900)
+    h, t = divmod(q, 4)
+    return (str(h) if h or not t else "") + "'" * t or "0"
 
 
 def make_icon(text, color):
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((0, 0, 63, 63), 10, fill="#1E1E1E")
-    size = 46 if len(text) <= 2 else 36
-    try:
-        font = ImageFont.truetype("arialbd.ttf", size)
-    except Exception:
-        font = ImageFont.load_default()
+    size = 52
+    while size > 12:  # biggest bold font that fits the 64 px icon
+        try:
+            font = ImageFont.truetype("arialbd.ttf", size)
+        except Exception:
+            font = ImageFont.load_default(); break
+        if d.textlength(text, font=font) <= 58:
+            break
+        size -= 2
     d.text((32, 34), text, font=font, fill=color, anchor="mm")
     return img
 
