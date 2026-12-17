@@ -26,8 +26,8 @@ class RingRenderTest {
             val b = RingWidget.ring(s, 2 * 60 + 10, night)
             File("build/ring-${if (night) "dark" else "light"}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             assertEquals(0, b.getPixel(0, 0) ushr 24)  // corner: transparent
-            assertEquals(0, b.getPixel(230, 230 - 75 * 2) ushr 24)  // midnight gap at the top of the face
-            assertEquals(0xFF, b.getPixel(410, 242) ushr 24)  // face at 06:15, radius 90: opaque
+            assertEquals(0, b.getPixel(230, 230 - 75 * 460 / 224) ushr 24)  // midnight gap at the top of the face
+            assertEquals(0xFF, b.getPixel(415, 242) ushr 24)  // face at 06:15, radius 90: opaque
         }
     }
 
