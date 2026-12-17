@@ -107,12 +107,15 @@ def fmt_left(delta):
 
 
 def icon_text(delta):
-    """Whole hours, then one ' per quarter of an hour (rounded to 15 min): 2:17 -> 2', 2:35 -> 2'', 2:50 -> 3."""
+    """Under an hour: minutes (45м). Else whole hours + one ' per quarter hour: 2:17 -> 2', 2:35 -> 2'', 2:55 -> 3."""
     if delta is None:
         return "∞"
+    m = int(delta.total_seconds() // 60)
+    if m < 60:
+        return f"{m}м"
     q = round(delta.total_seconds() / 900)
     h, t = divmod(q, 4)
-    return (str(h) if h or not t else "") + "'" * t or "0"
+    return str(h) + "'" * t
 
 
 def make_icon(text, color):

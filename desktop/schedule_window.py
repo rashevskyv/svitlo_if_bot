@@ -269,7 +269,7 @@ class ScheduleWindow:
         self.cv.create_text(30, y + 29, anchor="w", text=status, font=(FONT, 8),
                             fill="#7BD88F" if active else MUTED)
         x1, cy = W - 30, y + (POWER - 8) / 2
-        self.rr(x1 - 40, cy - 11, x1, cy + 11, 11, ACCENT if on else "#3A3F4B")
+        self.rr(x1 - 40, cy - 11, x1, cy + 11, 11, "#4CAF50" if active else ACCENT if on else "#3A3F4B")  # green: saving now, orange: armed, grey: off
         kx = x1 - 12 if on else x1 - 28
         self.rr(kx - 8, cy - 8, kx + 8, cy + 8, 8, "#FFFFFF")
         self.hits.append((14, y, W - 14, y + POWER - 8, self.toggle_power))
