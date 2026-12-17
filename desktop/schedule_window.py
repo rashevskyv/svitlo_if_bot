@@ -255,15 +255,25 @@ class ScheduleWindow:
         has_tomorrow = bool(tomorrow) and any(x != "unknown" for x in tomorrow)
         if mode == "ring":  # second row: Доба | Прогноз, and the day switch in Доба
             ring = c["ring"]
-            self.button(14, by0, 84, by0 + 26, "Доба", lambda: self.set_ring("day"), ring == "day", (FONT, 8, "bold"))
-            self.button(90, by0, 170, by0 + 26, "Прогноз", lambda: self.set_ring("forecast"), ring == "forecast", (FONT, 8, "bold"))
+            self.rr(14, by0, 184, by0 + 28, 8, "#242832")  # one track with two segments = a setting of the ring
+            for k, (key, name) in enumerate((("day", "Доба"), ("forecast", "Прогноз"))):
+                x = 16 + k * 84
+                if ring == key:
+                    self.rr(x, by0 + 2, x + 82, by0 + 26, 6, "#3E4452")
+                cv.create_text(x + 41, by0 + 14, text=name, font=(FONT, 9, "bold" if ring == key else "normal"),
+                               fill=TEXT if ring == key else MUTED)
+                self.hits.append((x, by0, x + 82, by0 + 28, lambda key=key: self.set_ring(key)))
             if ring == "day":
-                if self.day == 1 and has_tomorrow:
-                    self.button(W - 114, by0, W - 14, by0 + 26, "‹ Сьогодні", lambda: self.set_day(0), False, (FONT, 8, "bold"))
-                else:
+                nxt = self.day == 1 and has_tomorrow
+                ok = has_tomorrow
+                x0 = W - 112
+                self.rr(x0, by0, W - 14, by0 + 28, 8, BG, outline="#3A3F4B" if ok else "#262A33")
+                cv.create_text((x0 + W - 14) / 2, by0 + 14, text="‹ Сьогодні" if nxt else "Завтра ›", font=(FONT, 9, "bold"),
+                               fill=TEXT if ok else "#555B67")
+                self.hits.append((x0, by0, W - 14, by0 + 28, (lambda: self.set_day(0 if nxt else 1)) if ok else None))
+                if not ok:
                     self.day = 0
-                    self.button(W - 114, by0, W - 14, by0 + 26, "Завтра ›", (lambda: self.set_day(1)) if has_tomorrow else None,
-                                False, (FONT, 8, "bold"), tip=None if has_tomorrow else "Графіка на завтра ще немає")
+                    self.tips.append((x0, by0, W - 14, by0 + 28, "Графіка на завтра ще немає"))
             by0 += 32
         if not today:
             cv.create_text(W / 2, (by0 + by1) / 2, text="Оберіть чергу в налаштуваннях\nабо зачекайте на дані",
@@ -377,11 +387,10 @@ class ScheduleWindow:
         key = ("ring", int(R), int(th), tuple(slices), tuple(over), marker, half_gaps)
         img = self.photo(key, lambda: self.ring_image(slices, over, R, th, size, marker, half_gaps))
         cv.create_image(cx - size / 2, cy - size / 2, anchor="nw", image=img)
-        step = 1 if R > 150 else 3
-        for hh in range(0, 24, step):
+        for hh in range(24):  # every hour, always
             a = math.radians(90 - (hh + 0.5) * 15)
             cv.create_text(cx + r * math.cos(a), cy - r * math.sin(a), text=f"{hh:02d}",
-                           font=(FONT, max(6, int(R / 22)), "bold"), fill="#FFFFFF")
+                           font=(FONT, max(7, int(R / 20)), "bold"), fill="#FFFFFF")
         inner = R - th
         if center == "tomorrow":
             cv.create_text(cx, cy, text="Завтра", font=(FONT, max(9, int(inner / 6)), "bold"), fill="#B8BEC9")
@@ -398,34 +407,49 @@ class ScheduleWindow:
                            font=(FONT, max(7, int(inner / 11))), fill=MUTED)
 
     @staticmethod
+    def gap(m):
+        """Half the gap (px) left at a 30-minute mark m (minutes): hour marks are wider than half-hour marks."""
+        return (1.0 if m % 60 == 0 else 0.5) if m % 30 == 0 else 0.0
+
+    @staticmethod
+    def sector(c, ri, ro, a0, a1, d0, d1):
+        """Annular sector polygon from minute a0 to a1; its radial edges are moved d0/d1 px inward, so every
+        gap has the same width at any angle."""
+        ang = lambda m: math.radians(-90 + m * 0.25)
+        pts = []
+        lo, hi = ang(a0), ang(a1)
+        for r, rev in ((ro, False), (ri, True)):
+            s0 = lo + math.asin(min(d0 / r, 1)) if d0 else lo
+            s1 = hi - math.asin(min(d1 / r, 1)) if d1 else hi
+            n = max(int(abs(s1 - s0) / math.radians(0.7)), 2)
+            arc = [(c + r * math.cos(s0 + (s1 - s0) * k / n), c + r * math.sin(s0 + (s1 - s0) * k / n)) for k in range(n + 1)]
+            pts += arc[::-1] if rev else arc
+        return pts
+
+    @staticmethod
     def ring_image(slices, over, R, th, size, marker, half_gaps):
         """slices/over: (start_min, end_min, color) in minutes of the day, 360 deg = 1440 min, 00:00 at the top."""
         n = size * SS
         c = n / 2
-        Rs = R * SS
+        Rs, ri = R * SS, (R - th) * SS
+        Ro = Rs + 0.07 * R * SS
         im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
         d = ImageDraw.Draw(im)
-        deg = lambda m: -90 + m * 0.25
-        Ro = Rs + 0.07 * R * SS
-        for a, b, col in over:  # outer band first, the main ring covers its inner part
-            d.pieslice((c - Ro, c - Ro, c + Ro, c + Ro), deg(a), deg(b), fill=rgb(col))
-        for a, b, col in slices:
-            d.pieslice((c - Rs, c - Rs, c + Rs, c + Rs), deg(a), deg(b), fill=rgb(col))
-        if over:  # cut the band off from the ring with a thin transparent circle
-            e = Rs + 1.2 * SS
-            d.ellipse((c - e, c - e, c + e, c + e), outline=(0, 0, 0, 0), width=int(1.6 * SS))
-        for i in range(48 if half_gaps else 24):  # transparent gaps, wider on the hour
-            m = i * (30 if half_gaps else 60)
-            a = math.radians(deg(m))
-            on_hour = (m % 60 == 0)
-            d.line((c, c, c + (Ro + 4) * math.cos(a), c + (Ro + 4) * math.sin(a)), fill=(0, 0, 0, 0),
-                   width=int(SS * (1.6 if on_hour else 0.9)))
-        hole = Rs - th * SS
-        d.ellipse((c - hole, c - hole, c + hole, c + hole), fill=(0, 0, 0, 0))
+        gp = ScheduleWindow.gap
+
+        def draw(items, r_in, r_out):
+            for a, b, col in items:
+                cuts = [a] + [m for m in range(a - a % 30 + 30, b, 30)] + [b]  # pieces never cross a 30-min mark
+                for pa, pb in zip(cuts, cuts[1:]):
+                    d0, d1 = gp(pa) * SS, gp(pb) * SS
+                    d.polygon(ScheduleWindow.sector(c, r_in, r_out, pa, pb, d0, d1), fill=rgb(col))
+
+        draw(slices, ri, Rs)
+        draw(over, Rs + 3 * SS, Ro)
         if marker is not None:
-            a = math.radians(deg(marker))
+            a = math.radians(-90 + marker * 0.25)
             ca, sa = math.cos(a), math.sin(a)
-            r0, r1 = hole - 6 * SS, Ro + 4 * SS
+            r0, r1 = ri - 6 * SS, (Ro if over else Rs) + 4 * SS
             d.line((c + r0 * ca, c + r0 * sa, c + r1 * ca, c + r1 * sa), fill=(255, 255, 255, 255), width=3 * SS)
             e = 6 * SS
             d.ellipse((c + r1 * ca - e, c + r1 * sa - e, c + r1 * ca + e, c + r1 * sa + e),
@@ -463,18 +487,17 @@ class ScheduleWindow:
     def bar_image(half, W, bh, marker):
         pad = 8  # room for the marker above/below the bar
         w, h = W * SS, (bh + 2 * pad) * SS
-        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         bar = Image.new("RGBA", (w, bh * SS), (0, 0, 0, 0))
         d = ImageDraw.Draw(bar)
         cw = w / 48
         for i, st in enumerate(half):
-            d.rectangle((i * cw, 0, (i + 1) * cw, bh * SS), fill=rgb(RING[st]))
-        for i in range(1, 48):  # transparent gaps, wider on the hour
-            x = i * cw
-            d.line((x, 0, x, bh * SS), fill=(0, 0, 0, 0), width=int(SS * (1.6 if i % 2 == 0 else 0.9)))
+            g0 = ScheduleWindow.gap(i * 30) * SS if i else 0
+            g1 = ScheduleWindow.gap((i + 1) * 30) * SS if i < 47 else 0
+            d.rectangle((i * cw + g0, 0, (i + 1) * cw - g1, bh * SS), fill=rgb(RING[st]))
         mask = Image.new("L", (w, bh * SS), 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, bh * SS - 1), 10 * SS, fill=255)
         bar.putalpha(Image.composite(bar.getchannel("A"), Image.new("L", bar.size, 0), mask))
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         im.paste(bar, (0, pad * SS))
         if marker is not None:
             d2 = ImageDraw.Draw(im)
