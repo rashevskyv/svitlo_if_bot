@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from tkinter import ttk
 
 import pystray
@@ -34,7 +34,7 @@ NOFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # ---------- config ----------
 def load_cfg():
     cfg = {"region": "ivano-frankivska-oblast", "queue": "", "low_power": True, "saved_scheme": "",
-           "pinned": False, "mode": "classic", "geometry": ""}
+           "pinned": False, "mode": "ring", "ring": "day", "geometry": ""}
     try:
         with open(CFG_PATH, encoding="utf-8") as f:
             cfg.update(json.load(f))
@@ -203,7 +203,8 @@ class App:
         if not self.data:
             return None, None
         s = self.data["schedule"]
-        return to_half(s.get(self.data["date_today"], {})), to_half(s.get(self.data["date_tomorrow"], {}))
+        d = date.today()  # by the clock, not by the fetched dates: yesterday disappears exactly at midnight
+        return to_half(s.get(d.isoformat(), {})), to_half(s.get((d + timedelta(days=1)).isoformat(), {}))
 
     def queues(self, region):
         """Queue ids known for the region, from the client cache."""
@@ -238,6 +239,8 @@ class App:
     def worker(self):
         n = 0
         while True:
+            if self.data and self.data.get("date_today") != date.today().isoformat():
+                n = 0  # new day: fetch at once
             if n % 5 == 0:  # fetch every 5 min, redraw every minute
                 self.refresh_data()
             self.tick()

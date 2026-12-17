@@ -3,7 +3,7 @@ ring ("classic") and interval list ("list"). Can be pinned above other windows."
 import ctypes
 import math
 import tkinter as tk
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -57,9 +57,10 @@ class ScheduleWindow:
         self.root, self.app = root, app
         self.win = None
         self.hits = []
+        self.tips = []  # (x0, y0, x1, y1, text)
         self.drag = None
         self._after = None
-        self.day = 0  # 'Доба' view: 0 today, 1 tomorrow (switch shown only when tomorrow is published)
+        self.day = 0  # 'Доба' ring: 0 today, 1 tomorrow (switch shown only when tomorrow is published)
         self._minute = ""
         self.dyn = []  # (canvas text item, now -> text): the only things that change every second
         self.cache = {}
@@ -125,7 +126,8 @@ class ScheduleWindow:
     def on_down(self, e):
         for x0, y0, x1, y1, fn in self.hits:
             if x0 <= e.x <= x1 and y0 <= e.y <= y1:
-                fn()
+                if fn:
+                    fn()
                 return
         W, H = self.cv.winfo_width(), self.cv.winfo_height()
         if e.x > W - 22 and e.y > H - 22:
@@ -143,13 +145,27 @@ class ScheduleWindow:
             self.win.geometry(f"{max(320, d[3] + e.x_root - d[1])}x{max(380, d[4] + e.y_root - d[2])}")
 
     def on_hover(self, e):
-        over = any(x0 <= e.x <= x1 and y0 <= e.y <= y1 for x0, y0, x1, y1, _ in self.hits)
+        over = any(x0 <= e.x <= x1 and y0 <= e.y <= y1 and fn for x0, y0, x1, y1, fn in self.hits)
+        self.cv.delete("tip")
+        for x0, y0, x1, y1, text in self.tips:
+            if x0 <= e.x <= x1 and y0 <= e.y <= y1:
+                right = e.x > self.cv.winfo_width() / 2  # keep the hint inside the window
+                t = self.cv.create_text(e.x - 6 if right else e.x + 12, e.y + 22, anchor="ne" if right else "nw", text=text,
+                                        font=(FONT, 9), fill=TEXT, tags="tip")
+                bx = self.cv.bbox(t)
+                bg = self.cv.create_rectangle(bx[0] - 6, bx[1] - 3, bx[2] + 6, bx[3] + 3, fill="#2A2E38", outline="#3A3F4B", tags="tip")
+                self.cv.tag_lower(bg, t)
         W, H = self.cv.winfo_width(), self.cv.winfo_height()
         grip = e.x > W - 22 and e.y > H - 22
         self.cv.config(cursor="hand2" if over else "size_nw_se" if grip else "")
 
     def set_day(self, d):
         self.day = d
+        self.draw()
+
+    def set_ring(self, r):
+        self.app.cfg["ring"] = r
+        self.app.save()
         self.draw()
 
     def set_mode(self, m):
@@ -185,17 +201,21 @@ class ScheduleWindow:
 
         return self.cv.create_image(int(x0), int(y0), anchor="nw", image=self.photo(("rr", w, h, r, fill, outline, width), make))
 
-    def button(self, x0, y0, x1, y1, label, fn, active=False, font=(FONT, 10, "bold"), fg=None):
+    def button(self, x0, y0, x1, y1, label, fn, active=False, font=(FONT, 10, "bold"), fg=None, tip=None):
+        """fn=None: disabled (grey, no click); tip: hover hint."""
         self.rr(x0, y0, x1, y1, (y1 - y0) / 2, ACCENT if active else CARD)
         self.cv.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=label, font=font,
-                            fill=fg or ("#1A1206" if active else TEXT))
+                            fill=fg or ("#1A1206" if active else TEXT if fn else "#5A606C"))
         self.hits.append((x0, y0, x1, y1, fn))
+        if tip:
+            self.tips.append((x0, y0, x1, y1, tip))
 
     # ---- main draw ----
     def draw(self):
         cv = self.cv
         cv.delete("all")
         self.hits = []
+        self.tips = []
         self.dyn = []
         W, H = cv.winfo_width(), cv.winfo_height()
         if W < 50:
@@ -218,28 +238,47 @@ class ScheduleWindow:
         self.hits.append((W - 46, 8, W - 14, 38, self.hide))
         cv.create_line(0, HEADER, W, HEADER, fill="#242832")
 
-        # view switch
+        # view type: ring / line / list
         y0, y1 = HEADER + 8, HEADER + 8 + 28
-        mode = cfg["mode"]
-        for k, (m, name) in enumerate((("classic", "Доба"), ("dynamic", "Прогноз"), ("line", "Лінія"), ("list", "Список"))):
-            self.button(14 + k * 80, y0, 90 + k * 80, y1, name, lambda m=m: self.set_mode(m), mode == m, (FONT, 9, "bold"))
+        c = cfg
+        if c["mode"] == "classic":  # old config values
+            c["mode"], c["ring"] = "ring", "day"
+        elif c["mode"] == "dynamic":
+            c["mode"], c["ring"] = "ring", "forecast"
+        mode = c["mode"]
+        for k, (m, name) in enumerate((("ring", "Коло"), ("line", "Лінія"), ("list", "Список"))):
+            self.button(14 + k * 86, y0, 94 + k * 86, y1, name, lambda m=m: self.set_mode(m), mode == m, (FONT, 9, "bold"))
 
         bx0, by0, bx1, by1 = 0, HEADER + TABS + 6, W, H - FOOT - POWER
-        lab = lambda s: f"{s[8:10]}.{s[5:7]}" if len(s) >= 10 else ""
+        d0 = date.today()
+        lab = lambda d: f"{d:%d.%m}"
+        has_tomorrow = bool(tomorrow) and any(x != "unknown" for x in tomorrow)
+        if mode == "ring":  # second row: Доба | Прогноз, and the day switch in Доба
+            ring = c["ring"]
+            self.button(14, by0, 84, by0 + 26, "Доба", lambda: self.set_ring("day"), ring == "day", (FONT, 8, "bold"))
+            self.button(90, by0, 170, by0 + 26, "Прогноз", lambda: self.set_ring("forecast"), ring == "forecast", (FONT, 8, "bold"))
+            if ring == "day":
+                if self.day == 1 and has_tomorrow:
+                    self.button(W - 114, by0, W - 14, by0 + 26, "‹ Сьогодні", lambda: self.set_day(0), False, (FONT, 8, "bold"))
+                else:
+                    self.day = 0
+                    self.button(W - 114, by0, W - 14, by0 + 26, "Завтра ›", (lambda: self.set_day(1)) if has_tomorrow else None,
+                                False, (FONT, 8, "bold"), tip=None if has_tomorrow else "Графіка на завтра ще немає")
+            by0 += 32
         if not today:
             cv.create_text(W / 2, (by0 + by1) / 2, text="Оберіть чергу в налаштуваннях\nабо зачекайте на дані",
                            font=(FONT, 11), fill=MUTED, justify="center")
         else:
-            # like the bot: tomorrow only once its schedule is published
-            days = [("Сьогодні " + lab(data["date_today"]), today, True)]
-            if tomorrow and any(x != "unknown" for x in tomorrow):
-                days.append(("Завтра " + lab(data["date_tomorrow"]), tomorrow, False))
+            # like the bot: tomorrow only once its schedule is published; yesterday is never shown
+            days = [("Сьогодні " + lab(d0), today, True)]
+            if has_tomorrow:
+                days.append(("Завтра " + lab(d0 + timedelta(days=1)), tomorrow, False))
             if all(x == "unknown" for x in today) and len(days) == 1:
                 cv.create_text(W / 2, (by0 + by1) / 2, text="Графік на сьогодні\nще не опубліковано",
                                font=(FONT, 12), fill=MUTED, justify="center")
-            elif mode == "classic":
+            elif mode == "ring" and c["ring"] == "day":
                 self.classic(days, bx0, by0, bx1, by1, now, queue, today, tomorrow)
-            elif mode == "dynamic":
+            elif mode == "ring":
                 self.forecast(bx0, by0, bx1, by1, now, queue, today, tomorrow, days[0][0])
             elif mode == "line":
                 self.lines(days, bx0, by0, bx1, by1, now, today, tomorrow)
@@ -284,13 +323,7 @@ class ScheduleWindow:
 
     def classic(self, days, x0, y0, x1, y1, now, queue, today, tomorrow):
         """'Доба': ring of one day; a 'Завтра' switch appears once tomorrow is published (as in the bot)."""
-        if len(days) == 1:
-            self.day = 0
-        else:
-            for k, (label, _, _) in enumerate(days):
-                bx = x0 + (x1 - x0) / 2 + (k - 1) * 100 + 4
-                self.button(bx, y0, bx + 92, y0 + 26, label, lambda k=k: self.set_day(k), self.day == k, (FONT, 8, "bold"))
-            y0 += 32
+        self.day = min(self.day, len(days) - 1)
         label, half, is_today = days[self.day]
         slices = [(i * 30, (i + 1) * 30, RING[st]) for i, st in enumerate(half)]
         marker = now.hour * 60 + now.minute if is_today else None
@@ -313,7 +346,7 @@ class ScheduleWindow:
                 else:
                     over.append(None)
             over = self.runs(over)
-        self.ring("Прогноз на 24 години", slices, over, cur, False, x0, y0, x1, y1, now, queue, today, tomorrow, "day", base=cur)
+        self.ring("Прогноз на 24 години", slices, over, cur, True, x0, y0, x1, y1, now, queue, today, tomorrow, "day", base=cur)
 
     @staticmethod
     def runs(colors, base=0):
