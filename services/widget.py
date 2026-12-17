@@ -354,6 +354,12 @@ async def start_web(api_client):
         await save_push_prefs(token, r, q, g("sched") == "1", off, on)
         return web.Response(text="ok")
 
+    async def regions(request):
+        """The Android app's picker: [{id, name, queues}] for every region that has queues in the cache."""
+        active = await api_client.get_active_regions()
+        out = [{"id": r, "name": n, "queues": api_client.get_queue_ids(r)} for r, n in active.items()]
+        return web.json_response({"regions": [x for x in out if x["queues"]]})
+
     async def page(request):
         d, r, q = await load(request)
         shim = ("window.TelegramWidget={publicData:" + json.dumps(d).replace("<", "\\u003c") + "};"
@@ -365,7 +371,8 @@ async def start_web(api_client):
 
     app = web.Application()
     app.add_routes([web.get("/w", page), web.get("/w/data", data), web.get("/w/events", events),
-                    web.get("/w/sub", sub), web.get("/w/prefs", prefs)])
+                    web.get("/w/sub", sub), web.get("/w/prefs", prefs),
+                    web.get("/w/regions", regions)])
     # Android self-update: APP_DIR holds svitlo-widget.apk and version.txt (its versionCode).
     app_dir = Path(os.getenv("APP_DIR", Path(__file__).resolve().parent.parent / "app"))
     app_dir.mkdir(exist_ok=True)

@@ -3,6 +3,7 @@ package ua.svitlo.widget
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.ArrayAdapter
@@ -56,7 +57,22 @@ class MainActivity : Activity() {
         showLive(prefs.link)
         val input = EditText(this).apply { hint = "http://72.56.126.242:8080/w?r=…&q=…"; setText(intent?.dataString ?: prefs.link ?: "") }
         status = TextView(this)
-        val save = Button(this).apply { text = "Зберегти"; setOnClickListener { save(input.text.toString().trim()) } }
+        // Region and queue come from the bot's /w/regions; they build the same link as the pasted one.
+        regionSpin = Spinner(this); queueSpin = Spinner(this)
+        regionSpin.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
+                val qs = regions.getOrNull(pos)?.second ?: return
+                queueSpin.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, qs)
+                queueSpin.setSelection(qs.indexOf(wantQueue).coerceAtLeast(0)); wantQueue = null
+            }
+            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+        }
+        loadRegions(prefs)
+        val save = Button(this).apply { text = "Зберегти"; setOnClickListener {
+            val typed = input.text.toString().trim()
+            // A link typed or pasted by hand wins; otherwise the pickers decide.
+            save(if (typed.isNotEmpty() && typed != prefs.link) typed else pickedLink(prefs) ?: typed)
+        } }
         update = Button(this).apply {
             text = "⬆ Оновити застосунок"; visibility = android.view.View.GONE
             setOnClickListener { status.text = Updater.install(this@MainActivity) }
@@ -75,10 +91,12 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "Світло"; textSize = 22f })
             addView(live)
             addView(TextView(this@MainActivity).apply {
-                text = "1. У боті відкрийте графік і скопіюйте посилання «Живий графік у браузері».\n" +
-                    "2. Вставте його сюди й натисніть «Зберегти».\n" +
-                    "3. Додайте віджет «Світло» на головний екран."
+                text = "1. Виберіть область і чергу та натисніть «Зберегти».\n" +
+                    "2. Додайте віджет «Світло» на головний екран."
             })
+            addView(TextView(this@MainActivity).apply { text = "Область" }); addView(regionSpin)
+            addView(TextView(this@MainActivity).apply { text = "Черга" }); addView(queueSpin)
+            addView(TextView(this@MainActivity).apply { text = "Або вставте посилання «Живий графік у браузері» з бота:" })
             addView(input)
             addView(TextView(this@MainActivity).apply { text = "\nСповіщення"; textSize = 18f })
             addView(sched)
@@ -88,13 +106,11 @@ class MainActivity : Activity() {
         }) })
         scroller.post { scroller.scrollTo(0, 0) }
         status.text = if (prefs.data != null) "Збережено. Віджет оновлюється сам." else ""
-        prefs.link?.let { link ->
-            Thread {
-                val v = Updater.latest(link)
-                if (v > 0) prefs.latestVersion = v
-                runOnUiThread { showUpdate() }
-            }.start()
-        }
+        Thread {
+            val v = Updater.latest(prefs.link ?: Prefs.DEFAULT_BASE)
+            if (v > 0) prefs.latestVersion = v
+            runOnUiThread { showUpdate() }
+        }.start()
         if (intent?.dataString != null) save(intent.dataString!!)
     }
 
@@ -108,6 +124,38 @@ class MainActivity : Activity() {
         if (link == null || Prefs.topicFor(link) == null) { live.visibility = android.view.View.GONE; return }
         live.visibility = android.view.View.VISIBLE
         if (live.url != link) live.loadUrl(link)
+    }
+
+    private lateinit var regionSpin: Spinner
+    private lateinit var queueSpin: Spinner
+    private var regions = listOf<Pair<Pair<String, String>, List<String>>>()  // ((id, name), queues)
+    private var wantQueue: String? = null
+
+    private fun serverBase(prefs: Prefs) = prefs.link?.let { Uri.parse(it).buildUpon().path("").clearQuery().build().toString() } ?: Prefs.DEFAULT_BASE
+
+    private fun loadRegions(prefs: Prefs) {
+        val link = prefs.link
+        val uri = link?.let { Uri.parse(it) }
+        Thread {
+            try {
+                val arr = org.json.JSONObject(Prefs.regions(serverBase(prefs))).getJSONArray("regions")
+                val list = (0 until arr.length()).map { arr.getJSONObject(it) }.map { o ->
+                    (o.getString("id") to o.getString("name")) to o.getJSONArray("queues").let { a -> (0 until a.length()).map { a.getString(it) } }
+                }
+                runOnUiThread {
+                    regions = list
+                    wantQueue = uri?.getQueryParameter("q")
+                    regionSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, list.map { it.first.second })
+                    regionSpin.setSelection(list.indexOfFirst { it.first.first == uri?.getQueryParameter("r") }.coerceAtLeast(0))
+                }
+            } catch (e: Exception) { runOnUiThread { status.text = "Список областей не завантажено: ${e.message}. Вставте посилання." } }
+        }.start()
+    }
+
+    private fun pickedLink(prefs: Prefs): String? {
+        val r = regions.getOrNull(regionSpin.selectedItemPosition) ?: return null
+        val q = queueSpin.selectedItem as? String ?: return null
+        return Prefs.linkFor(serverBase(prefs), r.first.first, q)
     }
 
     private fun minutes(current: Int) = Spinner(this).apply {

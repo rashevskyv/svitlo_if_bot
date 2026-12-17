@@ -136,6 +136,24 @@ class WebPageTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(time.monotonic() - started, 3)  # a restart is not held up
 
 
+class RegionsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_regions_list(self):
+        import aiohttp
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        queues = {"a": ["1.1", "2.1"], "b": []}
+        api = SimpleNamespace(get_active_regions=AsyncMock(return_value={"a": "Область А", "b": "Область Б"}),
+                              get_queue_ids=lambda r: queues[r])
+        with patch.dict(os.environ, {"WEB_PORT": "0", "APP_DIR": folder.name}):
+            runner = await widget.start_web(api)
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get("http://127.0.0.1:%d/w/regions" % runner.addresses[0][1]) as r:
+                    self.assertEqual(await r.json(), {"regions": [{"id": "a", "name": "Область А", "queues": ["1.1", "2.1"]}]})
+        finally:
+            await runner.cleanup()
+
+
 class PushTests(unittest.IsolatedAsyncioTestCase):
     async def test_sub_and_fcm_push(self):
         import aiohttp

@@ -37,8 +37,8 @@ object Updater {
     /** At most twice a day: remember whether a newer version exists, so the widget can say so. */
     fun checkInBackground(context: Context, done: () -> Unit) {
         val prefs = Prefs(context)
-        val link = prefs.link
-        if (link == null || System.currentTimeMillis() - prefs.updateChecked < DAY_MS) { done(); return }
+        val link = prefs.link ?: Prefs.DEFAULT_BASE
+        if (System.currentTimeMillis() - prefs.updateChecked < DAY_MS) { done(); return }
         Thread {
             val v = latest(link)
             if (v > 0) { prefs.updateChecked = System.currentTimeMillis(); prefs.latestVersion = v }
@@ -50,7 +50,7 @@ object Updater {
 
     /** Download the APK and open the system installer. Returns a message for the user. */
     fun install(context: Context): String {
-        val link = Prefs(context).link ?: return "Спершу вставте посилання з бота."
+        val link = Prefs(context).link ?: Prefs.DEFAULT_BASE
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

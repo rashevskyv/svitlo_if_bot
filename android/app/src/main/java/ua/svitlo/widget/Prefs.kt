@@ -32,6 +32,23 @@ class Prefs(context: Context) {
     fun topic(): String? = link?.let { topicFor(it) }
 
     companion object {
+        /** Built-in server; a pasted link with another host overrides it. */
+        const val DEFAULT_BASE = "http://72.56.126.242:8080"
+
+        fun linkFor(base: String, region: String, queue: String): String =
+            Uri.parse(base).buildUpon().path("/w").clearQuery()
+                .appendQueryParameter("r", region).appendQueryParameter("q", queue).build().toString()
+
+        /** GET <base>/w/regions: JSON {"regions":[{"id","name","queues":[…]}]}. Call off the main thread. */
+        fun regions(base: String): String {
+            val c = URL(Uri.parse(base).buildUpon().path("/w/regions").clearQuery().build().toString()).openConnection() as HttpURLConnection
+            c.connectTimeout = 15000; c.readTimeout = 15000
+            try {
+                if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
+                return c.inputStream.bufferedReader().readText()
+            } finally { c.disconnect() }
+        }
+
         fun topicFor(link: String): String? {
             val u = Uri.parse(link)
             val r = u.getQueryParameter("r") ?: return null
