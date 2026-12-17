@@ -26,8 +26,24 @@ class RingRenderTest {
             val b = RingWidget.ring(s, 2 * 60 + 10, night)
             File("build/ring-${if (night) "dark" else "light"}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             assertEquals(0, b.getPixel(0, 0) ushr 24)  // corner: transparent
-            assertEquals(0, b.getPixel(230, 230 - 75 * 460 / 224) ushr 24)  // midnight gap at the top of the face
-            assertEquals(0xFF, b.getPixel(415, 242) ushr 24)  // face at 06:15, radius 90: opaque
+            assertEquals(0, b.getPixel(230, 230 - 75 * 460 / 200) ushr 24)  // midnight gap at the top of the face
+            assertEquals(0xFF, b.getPixel(437, 242) ushr 24)  // face at 06:15, radius 90: opaque
+        }
+    }
+
+    /** The ring touches the left, top and bottom edge of its bitmap (Доба). In Прогноз the scale leaves room for the thin outer band, so the face is 8% smaller there. */
+    @Test fun ringTouchesTheEdges() {
+        val t = LocalDateTime.parse("2026-11-24T00:00").atZone(Schedule.KYIV).toEpochSecond()
+        val s = Schedule(t, "5.2", "1".repeat(48) + "2".repeat(48))
+        for (dynamic in listOf(false)) for (m in listOf(10, 6 * 60, 18 * 60 + 5)) {
+            val b = RingWidget.ring(s, m, false, 460, dynamic)
+            fun a(x: Int, y: Int) = b.getPixel(x, y) ushr 24
+            val left = (0 until 460).first { x -> (0 until 460).any { a(x, it) > 0 } }
+            val top = (0 until 460).first { y -> (0 until 460).any { a(it, y) > 0 } }
+            val bottom = (459 downTo 0).first { y -> (0 until 460).any { a(it, y) > 0 } }
+            val right = (459 downTo 0).first { x -> (0 until 460).any { a(x, it) > 0 } }
+            assertEquals("left dynamic=$dynamic m=$m", true, left <= 1); assertEquals("top", true, top <= 1)
+            assertEquals("bottom", true, bottom >= 458); assertEquals("right", true, right >= 458)
         }
     }
 

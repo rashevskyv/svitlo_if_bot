@@ -32,7 +32,7 @@ import kotlin.math.sin
 /**
  * Home-screen widget, same design as services/widget.html (check changes there in a browser first).
  * No network here: the data comes by FCM push (PushService) or from MainActivity. The ring is redrawn
- * locally every 10 minutes and at each state change; the countdown is a Chronometer that ticks by itself.
+ * locally every 10 minutes and at each state change; the countdown is H:MM, redrawn every minute.
  */
 class RingWidget : AppWidgetProvider() {
 
@@ -58,6 +58,8 @@ class RingWidget : AppWidgetProvider() {
     }
 
     companion object {
+        private const val CARD_DP = 126  // width of the full card
+        private const val NARROW_DP = 108  // width of the narrow card
         private const val ACTION_REDRAW = "ua.svitlo.widget.REDRAW"
         private const val ACTION_TOGGLE = "ua.svitlo.widget.TOGGLE_TOMORROW"
         private val NAMES = arrayOf("Немає даних", "Світло є", "Світла немає", "Можливе відключення")
@@ -92,26 +94,24 @@ class RingWidget : AppWidgetProvider() {
             val v = RemoteViews(context.packageName, R.layout.widget)
             v.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(context, 0,
                 Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
-            var nextRedraw = now.plusMinutes(5)
-            // Коло: the ring is square and as tall as the widget; the status card takes the rest of the width and its digits
-            // grow with it. A narrow widget (3 cells) gets a smaller ring and a card without the countdown; 2 cells: ring only.
-            // Лінія and Список fill the whole widget.
+            // The countdown is H:MM, so redraw once a minute (just after the minute changes).
+            var nextRedraw = now.truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusMinutes(1).plusSeconds(1)
+            // Коло: the ring is as tall as the widget, edge to edge; the card is as wide as its content and the group is left-aligned.
+            // 3 cells: a smaller ring and a narrow card (clock and duration only); 2 cells: ring only. Лінія and Список fill the widget.
             val (w, h) = size
             val ringMode = Prefs(context).viewType == 0
             var ringDp = h; var showCard = ringMode
-            if (ringMode && w - h < 110) { if (w >= 160) ringDp = w - 96 else showCard = false }
-            val cardW = if (showCard) w - ringDp else 0
-            val narrow = cardW < 110
+            if (ringMode && w - h < CARD_DP) { if (w >= 160) ringDp = w - NARROW_DP else showCard = false }
+            val narrow = showCard && w - ringDp < CARD_DP
             val padPx = ((h - ringDp).coerceAtLeast(0) / 2f * context.resources.displayMetrics.density).toInt()
             v.setViewPadding(R.id.ring, 0, padPx, 0, padPx)
             v.setViewVisibility(R.id.card, if (showCard) View.VISIBLE else View.GONE)
-            val big = minOf((cardW - 24) / 4.2f, (h - 84) / 1.25f).coerceIn(14f, 30f)
-            v.setTextViewTextSize(R.id.countdown, android.util.TypedValue.COMPLEX_UNIT_SP, big)
-            v.setTextViewTextSize(R.id.next, android.util.TypedValue.COMPLEX_UNIT_SP, if (narrow) 9f else (big * 0.45f).coerceIn(11f, 14f))
-            v.setTextViewTextSize(R.id.after, android.util.TypedValue.COMPLEX_UNIT_SP, (big * 0.75f).coerceIn(14f, 22f))
+            v.setTextViewTextSize(R.id.countdown, android.util.TypedValue.COMPLEX_UNIT_SP, if (narrow) 20f else 26f)
             v.setViewVisibility(R.id.countdown, View.GONE)
             v.setViewVisibility(R.id.afterRow, View.GONE)
+            v.setViewVisibility(R.id.afterIcon, View.GONE); v.setViewVisibility(R.id.after, View.GONE)
             v.setTextViewText(R.id.next, "")
+            v.setViewVisibility(R.id.next, if (narrow) View.GONE else View.VISIBLE)
             icon(v, R.id.status, 0)
             if (data == null) {
                 v.setTextViewText(R.id.next, "Торкніться і вставте посилання з бота")
@@ -127,10 +127,11 @@ class RingWidget : AppWidgetProvider() {
                 val tomorrow = canTomorrow && prefs.tomorrowOn == today
                 val doba = prefs.viewType == 0 && prefs.ringKind == 0
                 // Disabled (grey, no click) until tomorrow is published.
-                v.setViewVisibility(R.id.tomorrow, if (doba && showCard) View.VISIBLE else View.GONE)
-                v.setTextViewText(R.id.tomorrow, if (narrow) "⇄" else if (tomorrow) "⇄ Сьогодні" else "⇄ Завтра")
+                v.setViewVisibility(R.id.tomorrow, if (doba && showCard && !narrow) View.VISIBLE else View.GONE)
+                if (doba && showCard && !narrow) v.setViewVisibility(R.id.afterRow, View.VISIBLE)  // holds the switch even when no change is left today
+                v.setTextViewText(R.id.tomorrow, "⇄")
                 v.setContentDescription(R.id.tomorrow, if (canTomorrow) "Показати " + (if (tomorrow) "сьогодні" else "завтра") else "Графіка на завтра ще немає")
-                v.setTextColor(R.id.tomorrow, context.getColor(if (canTomorrow) R.color.fg else R.color.muted))
+                v.setTextColor(R.id.tomorrow, context.getColor(R.color.muted))
                 if (canTomorrow) v.setOnClickPendingIntent(R.id.tomorrow, PendingIntent.getBroadcast(context, 2,
                     Intent(context, RingWidget::class.java).setAction(ACTION_TOGGLE), PendingIntent.FLAG_IMMUTABLE))
                 v.setImageViewBitmap(R.id.ring, when (prefs.viewType) {
@@ -148,21 +149,19 @@ class RingWidget : AppWidgetProvider() {
                     val day = if (at.toLocalDate() != now.toLocalDate()) " завтра" else ""
                     // "до" and "завтра" muted and small, the time bold and bright like the countdown (24sp = 2 x 12sp).
                     val t = at.format(HM)
-                    v.setTextViewText(R.id.next, SpannableString("до $t$day").apply {
+                    if (!narrow) v.setTextViewText(R.id.next, SpannableString("до $t$day").apply {
                         val span = listOf(StyleSpan(Typeface.BOLD), RelativeSizeSpan(2f), ForegroundColorSpan(context.getColor(R.color.fg)))
                         for (s in span) setSpan(s, 3, 3 + t.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     })
                     val left = at.toInstant().toEpochMilli() - now.toInstant().toEpochMilli()
-                    // Chronometer drops the hours under 1 h ("23:51" looks like a time of day): add "0:" as the web page does.
-                    v.setChronometer(R.id.countdown, SystemClock.elapsedRealtime() + left, if (left < 3600_000) "0:%s" else null, true)
-                    val hourLeft = at.minusHours(1).plusSeconds(1)
-                    if (hourLeft.isAfter(now) && hourLeft.isBefore(nextRedraw)) nextRedraw = hourLeft
-                    v.setChronometerCountDown(R.id.countdown, true)
-                    v.setViewVisibility(R.id.countdown, if (narrow) View.GONE else View.VISIBLE)  // too narrow for H:MM:SS
+                    val mins = ((left + 59_999) / 60_000).toInt()  // H:MM, rounded up: 0:01 until the change
+                    v.setTextViewText(R.id.countdown, "%d:%02d".format(mins / 60, mins % 60))
+                    v.setViewVisibility(R.id.countdown, View.VISIBLE)
                     val n = data.runLength(j)
                     icon(v, R.id.afterIcon, data.stateAt(j))
                     v.setTextViewText(R.id.after, "${n / 2}${if (n % 2 == 1) ",5" else ""} год")
                     v.setViewVisibility(R.id.afterRow, View.VISIBLE)
+                    v.setViewVisibility(R.id.afterIcon, View.VISIBLE); v.setViewVisibility(R.id.after, View.VISIBLE)
                     if (at.isBefore(nextRedraw)) nextRedraw = at.plusSeconds(1)
                 }
             }
@@ -265,7 +264,9 @@ class RingWidget : AppWidgetProvider() {
         fun ring(d: Schedule, m: Int, night: Boolean, px: Int = 460, dynamic: Boolean = false, offset: Int = 0): Bitmap {
             val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
             val c = Canvas(b)
-            c.translate(px / 2f, px / 2f); c.scale(px / 224f, px / 224f)  // ring + hand dot reach r = 110.5: almost to the bitmap edge
+            // The outermost drawn element touches the bitmap edge: the ring (r = 100) or, in Прогноз, its thin outer band (r = 108).
+            val edge = if (dynamic) 108f else 100f
+            c.translate(px / 2f, px / 2f); c.scale(px / (2 * edge), px / (2 * edge))
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             // Scrim disk under the centre text (same colours as res/values*/colors.xml "scrim").
             p.color = if (night) 0xCC202124.toInt() else 0xD9FFFFFF.toInt(); c.drawCircle(0f, 0f, 60f, p)
@@ -299,10 +300,10 @@ class RingWidget : AppWidgetProvider() {
             for (i in 0 until 24) { val (x, y) = pt(i * 60f + 30, 80f); c.drawText("%02d".format(i), x, y + 4f, text) }
             val cm = Math.floorMod(m, 1440).toFloat()
             if (offset == 0) {  // no hand on tomorrow's ring
-                p.color = BLUE; line(cm, 55f, 105f, 4f)
-                val (ex, ey) = pt(cm, 105f)
-                p.style = Paint.Style.FILL; c.drawCircle(ex, ey, 4.5f, p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Color.WHITE; c.drawCircle(ex, ey, 4.5f, p)
+                p.color = BLUE; line(cm, 55f, 95f, 4f)
+                val (ex, ey) = pt(cm, 95f)  // the dot ends at r = 99.5, inside the bitmap
+                p.style = Paint.Style.FILL; c.drawCircle(ex, ey, 3.5f, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Color.WHITE; c.drawCircle(ex, ey, 3.5f, p)
             }
             val fg = if (night) 0xFFEEEEEE.toInt() else 0xFF222222.toInt()
             val muted = if (night) 0xFFAAAAAA.toInt() else 0xFF555555.toInt()
