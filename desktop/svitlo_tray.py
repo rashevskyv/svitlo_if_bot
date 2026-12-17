@@ -108,32 +108,38 @@ def fmt_left(delta):
 
 
 def icon_text(delta):
-    """Under an hour: minutes with a leading colon (:05, :28). Else whole hours + one ' per quarter hour: 2:17 -> 2', 2:35 -> 2'', 2:55 -> 3."""
+    """-> (text, segs). Under an hour: (":28", None). Else (hours, 0..11): hours inside a ring of 12 five-minute segments, filled clockwise from 12 o'clock (3 per quarter hour)."""
     if delta is None:
-        return "∞"
+        return "∞", None
     m = int(delta.total_seconds() // 60)
     if m < 60:
-        return f":{m:02d}"
-    q = round(delta.total_seconds() / 900)
-    h, t = divmod(q, 4)
-    return str(h) + "'" * t
+        return f":{m:02d}", None
+    h, segs = divmod(round(delta.total_seconds() / 300), 12)
+    return str(h), segs
 
 
-def make_icon(text, color):
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+def make_icon(text, color, segs=None):
+    S = 4  # supersample: PIL has no antialiasing
+    img = Image.new("RGBA", (64 * S, 64 * S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((0, 0, 63, 63), 10, fill="#1E1E1E")
-    size = 52
-    while size > 12:  # biggest bold font that fits the 64 px icon
+    d.rounded_rectangle((0, 0, 64 * S - 1, 64 * S - 1), 10 * S, fill="#1E1E1E")
+    inner = 58
+    if segs is not None:  # ring of 12 x 5 min; filled part in the state colour
+        box = (3 * S, 3 * S, 61 * S, 61 * S)
+        for i in range(12):
+            d.arc(box, -90 + 30 * i + 2, -90 + 30 * (i + 1) - 2, fill=color if i < segs else "#3C3C3C", width=7 * S)
+        inner = 38
+    size = 52 if segs is None else 40
+    while size > 12:  # biggest bold font that fits
         try:
-            font = ImageFont.truetype("arialbd.ttf", size)
+            font = ImageFont.truetype("arialbd.ttf", size * S)
         except Exception:
             font = ImageFont.load_default(); break
-        if d.textlength(text, font=font) <= 58:
+        if d.textlength(text, font=font) <= inner * S:
             break
         size -= 2
-    d.text((32, 34), text, font=font, fill=color, anchor="mm")
-    return img
+    d.text((32 * S, 34 * S), text, font=font, fill=color, anchor="mm")
+    return img.resize((64, 64), Image.LANCZOS)
 
 
 # ---------- app ----------
@@ -226,7 +232,8 @@ class App:
             return
         state, nxt, when = analyze(today, tomorrow, now)
         left = (when - now) if when else None
-        self.icon.icon = make_icon(icon_text(left), COLORS[state])
+        text, segs = icon_text(left)
+        self.icon.icon = make_icon(text, COLORS[state], segs)
         tip = STATE_TEXT[state]
         if when:
             tip += f"\n{'Вимкнення' if nxt != 'on' else 'Увімкнення'} о {when:%H:%M}, через {fmt_left(left)}"
