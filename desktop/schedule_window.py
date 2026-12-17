@@ -59,6 +59,7 @@ class ScheduleWindow:
         self.hits = []
         self.drag = None
         self._after = None
+        self.day = 0  # 'Доба' view: 0 today, 1 tomorrow (switch shown only when tomorrow is published)
         self._minute = ""
         self.dyn = []  # (canvas text item, now -> text): the only things that change every second
         self.cache = {}
@@ -90,7 +91,7 @@ class ScheduleWindow:
         w.overrideredirect(True)
         w.configure(bg="#2A2E38")
         w.geometry(self.app.cfg.get("geometry") or "430x560+200+120")
-        w.minsize(320, 380)
+        w.minsize(340, 380)
         self.cv = tk.Canvas(w, bg=BG, highlightthickness=0, bd=0)
         self.cv.pack(fill="both", expand=True, padx=1, pady=1)
         self.cv.bind("<Button-1>", self.on_down)
@@ -146,6 +147,10 @@ class ScheduleWindow:
         W, H = self.cv.winfo_width(), self.cv.winfo_height()
         grip = e.x > W - 22 and e.y > H - 22
         self.cv.config(cursor="hand2" if over else "size_nw_se" if grip else "")
+
+    def set_day(self, d):
+        self.day = d
+        self.draw()
 
     def set_mode(self, m):
         self.app.cfg["mode"] = m
@@ -216,8 +221,8 @@ class ScheduleWindow:
         # view switch
         y0, y1 = HEADER + 8, HEADER + 8 + 28
         mode = cfg["mode"]
-        for k, (m, name) in enumerate((("classic", "Кільце"), ("line", "Лінія"), ("list", "Список"))):
-            self.button(14 + k * 80, y0, 88 + k * 80, y1, name, lambda m=m: self.set_mode(m), mode == m, (FONT, 9, "bold"))
+        for k, (m, name) in enumerate((("classic", "Доба"), ("dynamic", "Прогноз"), ("line", "Лінія"), ("list", "Список"))):
+            self.button(14 + k * 80, y0, 90 + k * 80, y1, name, lambda m=m: self.set_mode(m), mode == m, (FONT, 9, "bold"))
 
         bx0, by0, bx1, by1 = 0, HEADER + TABS + 6, W, H - FOOT - POWER
         lab = lambda s: f"{s[8:10]}.{s[5:7]}" if len(s) >= 10 else ""
@@ -233,7 +238,9 @@ class ScheduleWindow:
                 cv.create_text(W / 2, (by0 + by1) / 2, text="Графік на сьогодні\nще не опубліковано",
                                font=(FONT, 12), fill=MUTED, justify="center")
             elif mode == "classic":
-                self.rings(days, bx0, by0, bx1, by1, now, queue, today, tomorrow)
+                self.classic(days, bx0, by0, bx1, by1, now, queue, today, tomorrow)
+            elif mode == "dynamic":
+                self.forecast(bx0, by0, bx1, by1, now, queue, today, tomorrow, days[0][0])
             elif mode == "line":
                 self.lines(days, bx0, by0, bx1, by1, now, today, tomorrow)
             else:
@@ -275,41 +282,75 @@ class ScheduleWindow:
         self.app.set_low_power(not self.app.cfg["low_power"])
         self.draw()
 
-    def rings(self, days, x0, y0, x1, y1, now, queue, today, tomorrow):
-        """One ring per published day: side by side in a wide window, stacked in a narrow one."""
-        w, h = x1 - x0, y1 - y0
-        n = len(days)
-        wide = w >= h * 1.15
-        for k, (label, half, is_today) in enumerate(days):
-            if n == 1:
-                box = (x0, y0, x1, y1)
-            elif wide:
-                box = (x0 + k * w / 2, y0, x0 + (k + 1) * w / 2, y1)
-            else:
-                box = (x0, y0 + k * h / 2, x1, y0 + (k + 1) * h / 2)
-            self.ring(label, half, is_today, *box, now, queue, today, tomorrow, compact=n > 1)
+    def classic(self, days, x0, y0, x1, y1, now, queue, today, tomorrow):
+        """'Доба': ring of one day; a 'Завтра' switch appears once tomorrow is published (as in the bot)."""
+        if len(days) == 1:
+            self.day = 0
+        else:
+            for k, (label, _, _) in enumerate(days):
+                bx = x0 + (x1 - x0) / 2 + (k - 1) * 100 + 4
+                self.button(bx, y0, bx + 92, y0 + 26, label, lambda k=k: self.set_day(k), self.day == k, (FONT, 8, "bold"))
+            y0 += 32
+        label, half, is_today = days[self.day]
+        slices = [(i * 30, (i + 1) * 30, RING[st]) for i, st in enumerate(half)]
+        marker = now.hour * 60 + now.minute if is_today else None
+        self.ring(label, slices, [], marker, True, x0, y0, x1, y1, now, queue, today, tomorrow, "day" if is_today else "tomorrow")
 
-    def ring(self, label, half, is_today, x0, y0, x1, y1, now, queue, today, tomorrow, compact):
+    def forecast(self, x0, y0, x1, y1, now, queue, today, tomorrow, label):
+        """'Прогноз': next 24 h from now. 00:00..hand = tomorrow (grey if not published), hand..00:00 = today."""
+        cur = now.hour * 60 + now.minute
+        grey = RING["unknown"]
+        known = bool(tomorrow) and any(x != "unknown" for x in tomorrow)
+        col = lambda half, m: RING[half[m // 30]] if half else grey
+        per_min = [col(tomorrow if known else None, m) if m < cur else col(today, m) for m in range(1440)]
+        slices = self.runs(per_min)
+        over = []
+        if known:  # thin outer band: tomorrow's status over today's evening where it differs
+            for m in range(cur, 1440):
+                t, d = tomorrow[m // 30], today[m // 30]
+                if t != d and t != "unknown" and (t in PILL or d in PILL):
+                    over.append(RING[t])
+                else:
+                    over.append(None)
+            over = self.runs(over)
+        self.ring("Прогноз на 24 години", slices, over, cur, False, x0, y0, x1, y1, now, queue, today, tomorrow, "day", base=cur)
+
+    @staticmethod
+    def runs(colors, base=0):
+        """[(start_min, end_min, color)] for runs of equal color (None = gap)."""
+        out, i = [], 0
+        while i < len(colors):
+            j = i
+            while j < len(colors) and colors[j] == colors[i]:
+                j += 1
+            if colors[i] is not None:
+                out.append((base + i, base + j, colors[i]))
+            i = j
+        return out
+
+    def ring(self, label, slices, over, marker, half_gaps, x0, y0, x1, y1, now, queue, today, tomorrow, center, base=0):
         cv = self.cv
         cv.create_text((x0 + x1) / 2, y0 + 10, text=label, font=(FONT, 9, "bold"), fill="#B8BEC9")
         y0 += 18
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        R = min(x1 - x0, y1 - y0) / 2 - 10
+        R = min(x1 - x0, y1 - y0) / 2 - 20
         if R < 40:
             return
         th = max(R * 0.26, 14)
         r = R - th / 2
-        marker = (now.hour * 60 + now.minute) / 1440 * 360 if is_today else None  # one render a minute
-        size = int(R + 12) * 2
-        img = self.photo(("ring", int(R), int(th), tuple(half), marker), lambda: self.ring_image(half, R, th, size, marker))
+        size = int(R * 1.1 + 12) * 2
+        if over:  # overlay minutes start at the hand, not at 00:00
+            over = [(a + base, b + base, c) for a, b, c in over]
+        key = ("ring", int(R), int(th), tuple(slices), tuple(over), marker, half_gaps)
+        img = self.photo(key, lambda: self.ring_image(slices, over, R, th, size, marker, half_gaps))
         cv.create_image(cx - size / 2, cy - size / 2, anchor="nw", image=img)
-        step = 1 if R > 170 else 3
+        step = 1 if R > 150 else 3
         for hh in range(0, 24, step):
             a = math.radians(90 - (hh + 0.5) * 15)
             cv.create_text(cx + r * math.cos(a), cy - r * math.sin(a), text=f"{hh:02d}",
                            font=(FONT, max(6, int(R / 22)), "bold"), fill="#FFFFFF")
         inner = R - th
-        if not is_today:
+        if center == "tomorrow":
             cv.create_text(cx, cy, text="Завтра", font=(FONT, max(9, int(inner / 6)), "bold"), fill="#B8BEC9")
             return
         cv.create_text(cx, cy - inner * 0.42, text=queue, font=(FONT, max(12, int(inner / 3.2)), "bold"), fill=TEXT)
@@ -322,6 +363,41 @@ class ScheduleWindow:
                                             font=(FONT, max(10, int(inner / 4.2)), "bold"), fill=TEXT), cd))
             cv.create_text(cx, cy + inner * 0.52, text=f"до {when:%H:%M} ({'увімк.' if nxt == 'on' else 'вимк.'})",
                            font=(FONT, max(7, int(inner / 11))), fill=MUTED)
+
+    @staticmethod
+    def ring_image(slices, over, R, th, size, marker, half_gaps):
+        """slices/over: (start_min, end_min, color) in minutes of the day, 360 deg = 1440 min, 00:00 at the top."""
+        n = size * SS
+        c = n / 2
+        Rs = R * SS
+        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        deg = lambda m: -90 + m * 0.25
+        Ro = Rs + 0.07 * R * SS
+        for a, b, col in over:  # outer band first, the main ring covers its inner part
+            d.pieslice((c - Ro, c - Ro, c + Ro, c + Ro), deg(a), deg(b), fill=rgb(col))
+        for a, b, col in slices:
+            d.pieslice((c - Rs, c - Rs, c + Rs, c + Rs), deg(a), deg(b), fill=rgb(col))
+        if over:  # cut the band off from the ring with a thin transparent circle
+            e = Rs + 1.2 * SS
+            d.ellipse((c - e, c - e, c + e, c + e), outline=(0, 0, 0, 0), width=int(1.6 * SS))
+        for i in range(48 if half_gaps else 24):  # transparent gaps, wider on the hour
+            m = i * (30 if half_gaps else 60)
+            a = math.radians(deg(m))
+            on_hour = (m % 60 == 0)
+            d.line((c, c, c + (Ro + 4) * math.cos(a), c + (Ro + 4) * math.sin(a)), fill=(0, 0, 0, 0),
+                   width=int(SS * (1.6 if on_hour else 0.9)))
+        hole = Rs - th * SS
+        d.ellipse((c - hole, c - hole, c + hole, c + hole), fill=(0, 0, 0, 0))
+        if marker is not None:
+            a = math.radians(deg(marker))
+            ca, sa = math.cos(a), math.sin(a)
+            r0, r1 = hole - 6 * SS, Ro + 4 * SS
+            d.line((c + r0 * ca, c + r0 * sa, c + r1 * ca, c + r1 * sa), fill=(255, 255, 255, 255), width=3 * SS)
+            e = 6 * SS
+            d.ellipse((c + r1 * ca - e, c + r1 * sa - e, c + r1 * ca + e, c + r1 * sa + e),
+                      fill=(33, 150, 243, 255), outline=(255, 255, 255, 255), width=2 * SS)
+        return im.resize((size, size), Image.LANCZOS)
 
     def lines(self, days, x0, y0, x1, y1, now, today, tomorrow):
         """One horizontal bar (48 half-hour cells) per published day, hour ticks below, 'now' on today's."""
@@ -374,31 +450,6 @@ class ScheduleWindow:
             e = 5 * SS
             d2.ellipse((x - e, h - 2 * e, x + e, h), fill=(33, 150, 243, 255), outline=(255, 255, 255, 255), width=2 * SS)
         return im.resize((W, bh + 2 * pad), Image.LANCZOS)
-
-    @staticmethod
-    def ring_image(half, R, th, size, marker):
-        n = size * SS
-        c = n / 2
-        Rs = R * SS
-        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        for i, st in enumerate(half):
-            d.pieslice((c - Rs, c - Rs, c + Rs, c + Rs), -90 + i * 7.5, -90 + (i + 1) * 7.5, fill=rgb(RING[st]))
-        for i in range(48):  # transparent gaps between slices; wider on the hour
-            a = math.radians(-90 + i * 7.5)
-            d.line((c, c, c + (Rs + 4) * math.cos(a), c + (Rs + 4) * math.sin(a)), fill=(0, 0, 0, 0),
-                   width=int(SS * (1.6 if i % 2 == 0 else 0.9)))
-        hole = Rs - th * SS
-        d.ellipse((c - hole, c - hole, c + hole, c + hole), fill=(0, 0, 0, 0))
-        if marker is not None:
-            a = math.radians(-90 + marker)
-            ca, sa = math.cos(a), math.sin(a)
-            r0, r1 = hole - 6 * SS, Rs + 4 * SS
-            d.line((c + r0 * ca, c + r0 * sa, c + r1 * ca, c + r1 * sa), fill=(255, 255, 255, 255), width=3 * SS)
-            e = 6 * SS
-            d.ellipse((c + r1 * ca - e, c + r1 * sa - e, c + r1 * ca + e, c + r1 * sa + e),
-                      fill=(33, 150, 243, 255), outline=(255, 255, 255, 255), width=2 * SS)
-        return im.resize((size, size), Image.LANCZOS)
 
     def listing(self, days, x0, y0, x1, y1, now):
         """Intervals of every published day, one section per day."""
