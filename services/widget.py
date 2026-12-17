@@ -26,7 +26,7 @@ def widget_fallback(mode):
     if not (mode or "").startswith("widget"):
         return None
     prev = mode.partition(":")[2]
-    return prev if prev in ("classic", "dynamic", "list") else "dynamic"
+    return prev if prev in ("classic", "dynamic", "list", "line") else "dynamic"
 
 
 def _digits(day: dict) -> str:

@@ -269,7 +269,8 @@ async def process_queue(message: Message, state: FSMContext):
     preview = is_preview(message.from_user.id)
     buttons = [
         [KeyboardButton(text="🕒 Коло (Доба)"), KeyboardButton(text="🔮 Коло (Прогноз)")],
-        [KeyboardButton(text="📝 Список")] + ([KeyboardButton(text="⚡ Живий віджет")] if preview else []),
+        [KeyboardButton(text="📝 Список"), KeyboardButton(text="📏 Лінія")],
+        *([[KeyboardButton(text="⚡ Живий віджет")]] if preview else []),
         [KeyboardButton(text="⬅️ Назад")]
     ]
     keyboard = ReplyKeyboardMarkup(keyboard=buttons, resize_keyboard=True)
@@ -280,6 +281,7 @@ async def process_queue(message: Message, state: FSMContext):
         "• **🕒 Коло (Доба)** — класичне кільце на сьогодні. (За замовчуванням)\n"
         "• **🔮 Коло (Прогноз)** — кільце на 24 години вперед (з урахуванням завтра).\n"
         "• **📝 Список** — текстовий перелік інтервалів відключень.\n"
+        "• **📏 Лінія** — смуги на сьогодні та завтра (якщо графік опублікований).\n"
         + ("• **⚡ Живий віджет** — живий відлік до зміни просто в чаті (потрібна нова версія Telegram).\n" if preview else "")
         + "\n💡 Ви завжди зможете змінити це в меню 'Змінити налаштування'.",
         reply_markup=keyboard,
@@ -322,6 +324,7 @@ async def process_settings_choice(message: Message, state: FSMContext):
             [KeyboardButton(text="🕒 Коло (Доба)")],
             [KeyboardButton(text="🔮 Коло (Прогноз)")],
             [KeyboardButton(text="📝 Список")],
+            [KeyboardButton(text="📏 Лінія")],
             *([[KeyboardButton(text="⚡ Живий віджет")]] if preview else []),
             [KeyboardButton(text="⬅️ Назад")]
         ]
@@ -340,8 +343,11 @@ async def process_settings_choice(message: Message, state: FSMContext):
             "📝 **Список**\n"
             "• Текстові картки з інтервалами.\n"
             "• Тільки конкретний час відключень.\n"
-            "• Легко читати тривалість."
-        ) + ("\n\n⚡ **Живий віджет**\n"
+            "• Легко читати тривалість.\n\n"
+            "📏 **Лінія**\n"
+            "• Смуги на 24 години: сьогодні і завтра.\n"
+            "• Завтра показується, коли графік опублікований."
+        ) +("\n\n⚡ **Живий віджет**\n"
              "• Відлік до зміни оновлюється щосекунди.\n"
              "• Потрібна нова версія Telegram." if preview else "")
         await message.answer(description, reply_markup=keyboard, parse_mode="Markdown")
@@ -404,6 +410,7 @@ async def process_display_mode(message: Message, state: FSMContext):
         "🕒 Коло (Доба)": "classic",
         "🔮 Коло (Прогноз)": "dynamic",
         "📝 Список": "list",
+        "📏 Лінія": "line",
         "⚡ Живий віджет": "widget"
     }
     
@@ -421,7 +428,7 @@ async def process_display_mode(message: Message, state: FSMContext):
         # Remember the current image mode: the bot returns to it if Telegram refuses the widget.
         user = await get_user(message.from_user.id)
         prev = user[4] if user else None
-        db_mode = "widget:" + (widget_fallback(prev) or (prev if prev in ("classic", "list") else "dynamic"))
+        db_mode = "widget:" + (widget_fallback(prev) or (prev if prev in ("classic", "list", "line") else "dynamic"))
     await update_user_display_mode(message.from_user.id, db_mode)
     
     if is_reg:

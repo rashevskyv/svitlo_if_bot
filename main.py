@@ -17,6 +17,7 @@ from database.db import init_db, get_all_users, update_user_hash
 from services.api_client import SvitloApiClient
 from services.utils import is_now_quiet_hours
 from services.widget import refresh_widgets, widget_fallback, start_web, notify_pages, notify_push
+from services.schedule_sender import CACHED_MODES
 from handlers.registration import send_schedule
 from handlers import registration
 
@@ -246,7 +247,7 @@ async def _check_updates():
             from services.image_generator import is_schedule_empty
             tomorrow_is_empty = is_schedule_empty(tomorrow_half)
 
-            for mode in ["classic", "list"]:
+            for mode in CACHED_MODES:
                 # Приховуємо завтра, якщо воно порожнє
                 tomorrow_half_for_gen = [] if tomorrow_is_empty else tomorrow_half
                 

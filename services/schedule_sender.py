@@ -11,6 +11,9 @@ from database.db import update_user_display_mode
 
 _LOGGER = logging.getLogger(__name__)
 
+# Image modes that are cached per (region, queue, schedule hash). "dynamic" is never cached.
+CACHED_MODES = ("classic", "list", "line")
+
 async def _timed_send(operation, tg_id, queue):
     started = time.perf_counter()
     try:
@@ -117,9 +120,9 @@ async def _send_schedule(target: Any, tg_id: int, api_client, silent: bool = Fal
                 _LOGGER.warning("Widget send failed for user %s queue %s (%s); sending image", tg_id, q["id"], exc)
                 mode = widget_fallback(mode)
 
-        # Спробуємо взяти з кешу (тільки для classic та list)
+        # Спробуємо взяти з кешу (тільки для classic, list та line)
         cached_images = None
-        if mode in ["classic", "list"]:
+        if mode in CACHED_MODES:
             cached_images = img_cache.get(region_id, q["id"], mode, sched_hash)
 
         if cached_images:
@@ -161,7 +164,7 @@ async def _send_schedule(target: Any, tg_id: int, api_client, silent: bool = Fal
             )
 
             # Кешуємо, якщо це не dynamic
-            if mode in ["classic", "list"]:
+            if mode in CACHED_MODES:
                 img_cache.set(region_id, q["id"], mode, sched_hash, images_to_send)
 
         queue_media = []

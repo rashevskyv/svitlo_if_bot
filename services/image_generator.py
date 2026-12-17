@@ -74,6 +74,12 @@ def _generate_schedule_images(today_half, tomorrow_half, current_dt, mode, queue
         if tomorrow_half and len(tomorrow_half) == 48:
             tomorrow_dt = current_dt + timedelta(days=1)
             images.append(_generate_list_view(tomorrow_half, tomorrow_dt, queue_id, "Завтра", show_time_marker, region_name, bot_username))
+    elif mode == "line":
+        # Одне зображення: смуга на сьогодні і (якщо опублікована) смуга на завтра
+        has_tomorrow = bool(tomorrow_half) and len(tomorrow_half) == 48 and not is_schedule_empty(tomorrow_half)
+        tomorrow_dt = current_dt + timedelta(days=1)
+        images.append(_generate_line_view(today_half, tomorrow_half if has_tomorrow else [], current_dt, tomorrow_dt,
+                                          queue_id, show_time_marker, region_name, bot_username))
     elif mode == "dynamic":
         # Динамічний режим за своєю суттю об'єднує 24 години від зараз
         images.append(_generate_circle_view(today_half, tomorrow_half, current_dt, queue_id, dynamic=True, show_time_marker=True, region_name=region_name, bot_username=bot_username))
@@ -340,6 +346,79 @@ def _generate_list_view(
 
     if bot_username:
         # Вирівнюємо по горизонталі з "Станом на"
+        plt.text(0.99, 0.01, f"@{bot_username.replace('@', '')}", ha='right', va='bottom', fontsize=9, color='grey', transform=ax.transAxes,
+                 bbox=dict(facecolor='white', alpha=0.5, edgecolor='none', pad=1))
+
+    buf = BytesIO()
+    try:
+        fig.savefig(buf, format='png', dpi=120)
+        buf.seek(0)
+    finally:
+        plt.close(fig)
+    return buf
+
+def _generate_line_view(
+    today_half: List[str],
+    tomorrow_half: List[str],
+    current_dt: datetime,
+    tomorrow_dt: datetime,
+    queue_id: str,
+    show_time_marker: bool = True,
+    region_name: Optional[str] = None,
+    bot_username: Optional[str] = None
+) -> BytesIO:
+    """
+    Горизонтальні смуги: 48 півгодинних клітинок на день. Завтра — лише якщо tomorrow_half не порожній.
+    """
+    color_map = {"on": COLOR_ON, "off": COLOR_OFF, "possible": COLOR_POSSIBLE, "unknown": COLOR_UNKNOWN}
+    left, width = 0.05, 0.9
+    cell = width / 48
+
+    fig = plt.figure(figsize=(8, 8))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_axis_off()
+
+    if region_name:
+        plt.text(0.5, 0.97, region_name, ha='center', va='top', fontsize=16, fontweight='bold', color='#333333', transform=ax.transAxes)
+    plt.text(0.5, 0.90, "Графік відключень", ha='center', va='top', fontsize=14, fontweight='bold', color='#555555', transform=ax.transAxes)
+
+    def draw_bar(half, top, label, marker=False):
+        for i, status in enumerate(half):
+            ax.add_patch(patches.Rectangle((left + i * cell, top - 0.10), cell, 0.10,
+                                           facecolor=color_map.get(status, COLOR_UNKNOWN), edgecolor='none'))
+        plt.text(left, top + 0.02, label, fontsize=12, fontweight='bold', color='#333333', va='bottom', transform=ax.transAxes)
+        for h in range(0, 25, 3):
+            x = left + width * h / 24
+            ax.plot([x, x], [top - 0.10, top - 0.12], color='#555555', linewidth=0.8)
+            plt.text(x, top - 0.13, f"{h:02d}", ha='center', va='top', fontsize=9, color='#555555', transform=ax.transAxes)
+        if show_time_marker and marker:
+            x = left + width * (current_dt.hour * 60 + current_dt.minute) / 1440
+            ax.plot([x, x], [top - 0.12, top + 0.01], color='#2196F3', linewidth=3, solid_capstyle='round', zorder=5)
+            ax.scatter([x], [top + 0.01], color='#2196F3', s=80, edgecolors='white', linewidth=2, zorder=6)
+
+    if tomorrow_half:
+        draw_bar(today_half, 0.78, f"Сьогодні • {current_dt.strftime('%d.%m.%Y')}", marker=True)
+        draw_bar(tomorrow_half, 0.48, f"Завтра • {tomorrow_dt.strftime('%d.%m.%Y')}")
+    else:
+        draw_bar(today_half, 0.60, f"Сьогодні • {current_dt.strftime('%d.%m.%Y')}", marker=True)
+
+    # Легенда
+    legend = [("Світло", COLOR_ON), ("Немає", COLOR_OFF), ("Можливо", COLOR_POSSIBLE), ("Невідомо", COLOR_UNKNOWN)]
+    for idx, (name, color) in enumerate(legend):
+        x = left + idx * 0.23
+        ax.add_patch(patches.Rectangle((x, 0.19), 0.03, 0.03, facecolor=color, edgecolor='none'))
+        plt.text(x + 0.04, 0.205, name, fontsize=10, color='#555555', va='center', transform=ax.transAxes)
+
+    plt.text(0.95, 0.12, f"{queue_id}", ha='right', va='bottom', fontsize=16, fontweight='bold',
+             bbox=dict(facecolor=COLOR_ACCENT, alpha=0.8, edgecolor='none', boxstyle='round,pad=0.5'), color='white',
+             transform=ax.transAxes)
+
+    if show_time_marker:
+        plt.text(0.01, 0.01, f"Станом на {current_dt.strftime('%H:%M')}", fontsize=9, color='grey', transform=ax.transAxes, ha='left', va='bottom')
+
+    if bot_username:
         plt.text(0.99, 0.01, f"@{bot_username.replace('@', '')}", ha='right', va='bottom', fontsize=9, color='grey', transform=ax.transAxes,
                  bbox=dict(facecolor='white', alpha=0.5, edgecolor='none', pad=1))
 
