@@ -98,11 +98,11 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "Черга" }); addView(queueSpin)
             addView(TextView(this@MainActivity).apply { text = "Вигляд графіка на віджеті" })
             addView(Spinner(this@MainActivity).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Коло", "Лінія", "Список"))
-                setSelection(prefs.view)
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Коло (Доба)", "Коло (Прогноз)", "Лінія", "Список"))
+                setSelection(prefs.mode)
                 onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
-                        if (pos != prefs.view) { prefs.view = pos; RingWidget.redraw(this@MainActivity) }
+                        if (pos != prefs.mode) { prefs.mode = pos; RingWidget.redraw(this@MainActivity) }
                     }
                     override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
                 }

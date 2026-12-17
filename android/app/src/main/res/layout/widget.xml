@@ -89,6 +89,19 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- "Доба" ring only: switch between today and tomorrow when tomorrow is published. -->
+        <TextView
+            android:id="@+id/tomorrow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:textColor="@color/fg"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/update"
             android:layout_width="wrap_content"

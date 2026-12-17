@@ -45,10 +45,17 @@ class RingWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REDRAW) redraw(context)
+        if (intent.action == ACTION_TOGGLE) {
+            val prefs = Prefs(context)
+            val today = ZonedDateTime.now(Schedule.KYIV).toLocalDate().toString()
+            prefs.tomorrowOn = if (prefs.tomorrowOn == today) null else today
+            redraw(context)
+        }
     }
 
     companion object {
         private const val ACTION_REDRAW = "ua.svitlo.widget.REDRAW"
+        private const val ACTION_TOGGLE = "ua.svitlo.widget.TOGGLE_TOMORROW"
         private val NAMES = arrayOf("Немає даних", "Світло є", "Світла немає", "Можливе відключення")
         private val COL = intArrayOf(0xFF9E9E9E.toInt(), 0xFF4CAF50.toInt(), 0xFFD32F2F.toInt(), 0xFF81D4FA.toInt())
         private const val BLUE = 0xFF2196F3.toInt()
@@ -84,10 +91,21 @@ class RingWidget : AppWidgetProvider() {
                 val m = data.minutes(now); val i = data.slotIndex(now); val c = data.stateAt(i)
                 val j = if (i < 0) -1 else data.nextChange(i)
                 val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                v.setImageViewBitmap(R.id.ring, when (Prefs(context).view) {
-                    1 -> lineView(data, m, night)
-                    2 -> listView(data, m, night)
-                    else -> ring(data, m, night)
+                val prefs = Prefs(context)
+                val dayNo = Math.floorDiv(m, 1440)
+                val today = now.withZoneSameInstant(Schedule.KYIV).toLocalDate().toString()
+                // "Завтра" button only on the classic ring and only when tomorrow is published.
+                val canTomorrow = prefs.mode == 0 && data.published(dayNo + 1)
+                val tomorrow = canTomorrow && prefs.tomorrowOn == today
+                v.setViewVisibility(R.id.tomorrow, if (canTomorrow) View.VISIBLE else View.GONE)
+                v.setTextViewText(R.id.tomorrow, if (tomorrow) "⇄ Сьогодні" else "⇄ Завтра")
+                v.setOnClickPendingIntent(R.id.tomorrow, PendingIntent.getBroadcast(context, 2,
+                    Intent(context, RingWidget::class.java).setAction(ACTION_TOGGLE), PendingIntent.FLAG_IMMUTABLE))
+                v.setImageViewBitmap(R.id.ring, when (prefs.mode) {
+                    1 -> ring(data, m, night, dynamic = true)
+                    2 -> lineView(data, m, night)
+                    3 -> listView(data, m, night)
+                    else -> ring(data, m, night, offset = if (tomorrow) 1 else 0)
                 })
                 icon(v, R.id.status, c)
                 v.setInt(R.id.bar, "setBackgroundColor", COL[c])
@@ -142,11 +160,11 @@ class RingWidget : AppWidgetProvider() {
             return Triple(b, c, p)
         }
 
-        /** "Line" view: a bar of 48 half-hour cells for today, a second one for tomorrow only when it is published. */
+        /** "Лінія", as the bot: a bar of 48 half-hour cells for today, a second one only when tomorrow is published. */
         fun lineView(d: Schedule, m: Int, night: Boolean): Bitmap {
             val day = Math.floorDiv(m, 1440)
             val two = d.published(day + 1)
-            val (b, c, p) = card(520, if (two) 270 else 135, night)
+            val (b, c, p) = card(520, if (two) 290 else 170, night)
             val fg = p.color
             fun bar(dn: Int, top: Float, title: String, now: Int?) {
                 p.color = fg; p.textSize = 20f; p.style = Paint.Style.FILL; p.typeface = Typeface.DEFAULT_BOLD
@@ -158,7 +176,7 @@ class RingWidget : AppWidgetProvider() {
                 p.color = fg; p.textSize = 15f; p.typeface = Typeface.DEFAULT; p.textAlign = Paint.Align.CENTER
                 for (h in 0..24 step 3) {  // hour ticks every 3 h
                     c.drawRect(20f + h * 20f - 1f, y + 40f, 20f + h * 20f + 1f, y + 48f, p)
-                    if (h < 24) c.drawText("%02d".format(h), 20f + h * 20f, y + 66f, p)
+                    c.drawText("%02d".format(h), 20f + h * 20f, y + 66f, p)
                 }
                 p.textAlign = Paint.Align.LEFT
                 if (now != null) {
@@ -168,33 +186,51 @@ class RingWidget : AppWidgetProvider() {
                 }
             }
             val date = java.time.Instant.ofEpochSecond(d.t).atZone(Schedule.KYIV).toLocalDate().plusDays(day.toLong())
-            val f = DateTimeFormatter.ofPattern("dd.MM")
-            bar(day, 32f, "Сьогодні ${date.format(f)}  ·  ${d.q}", Math.floorMod(m, 1440))
-            if (two) bar(day + 1, 148f, "Завтра ${date.plusDays(1).format(f)}", null)
+            val f = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+            bar(day, 32f, "Сьогодні • ${date.format(f)}", Math.floorMod(m, 1440))
+            if (two) bar(day + 1, 152f, "Завтра • ${date.plusDays(1).format(f)}", null)
+            // Legend, as the bot's.
+            val ly = (if (two) 290 else 170) - 30f
+            p.textSize = 15f; p.typeface = Typeface.DEFAULT
+            listOf("Світло" to 1, "Немає" to 2, "Можливо" to 3, "Невідомо" to 0).forEachIndexed { i, (name, st) ->
+                p.color = COL[st]; c.drawRect(20f + i * 125f, ly - 14f, 20f + i * 125f + 16f, ly + 2f, p)
+                p.color = fg; c.drawText(name, 42f + i * 125f, ly, p)
+            }
             return b
         }
 
-        /** "List" view: intervals of today, then of tomorrow when it is published. */
+        /** "Список", as the bot: outage intervals (off and possible) with duration, today, then tomorrow when published. */
         fun listView(d: Schedule, m: Int, night: Boolean): Bitmap {
             val day = Math.floorDiv(m, 1440)
-            val rows = ArrayList<Pair<String, IntArray?>>()
-            rows.add("Сьогодні · ${d.q}" to null); d.intervals(day).forEach { rows.add("${hm(it[0])}–${hm(it[1])}  ${NAMES[it[2]]}" to it) }
-            if (d.published(day + 1)) { rows.add("Завтра" to null); d.intervals(day + 1).forEach { rows.add("${hm(it[0])}–${hm(it[1])}  ${NAMES[it[2]]}" to it) } }
-            val shown = if (rows.size > 14) rows.take(13) + ("…" to null) else rows  // ponytail: cap keeps the text readable; scroll view if anyone needs more
+            val date = java.time.Instant.ofEpochSecond(d.t).atZone(Schedule.KYIV).toLocalDate().plusDays(day.toLong())
+            val f = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+            val rows = ArrayList<Pair<String, Int>>()  // text, kind: 0 header, 1 interval, 2 note
+            fun add(dn: Int, title: String) {
+                rows.add("$title • ${date.plusDays((dn - day).toLong()).format(f)}" to 0)
+                val iv = d.outages(dn)
+                if (iv.isEmpty()) rows.add((if (d.published(dn)) "Можливих відключень не знайдено" else "Дані графіка відсутні") to 2)
+                for (x in iv) {
+                    val mins = x[1] - x[0]
+                    rows.add("${hm(x[0])} — ${hm(x[1] % 1440)}   ${mins / 60} год" + (if (mins % 60 > 0) " ${mins % 60} хв" else "") to 1)
+                }
+                if (d.partial(dn)) rows.add("Дані часткові" to 2)
+            }
+            add(day, "Сьогодні")
+            if (d.published(day + 1)) add(day + 1, "Завтра")
+            val shown = if (rows.size > 14) rows.take(13) + ("…" to 2) else rows  // ponytail: cap keeps the text readable
             val (b, c, p) = card(440, 20 + shown.size * 32, night)
             val fg = p.color
-            shown.forEachIndexed { i, (text, iv) ->
-                val y = 36f + i * 32f
-                p.style = Paint.Style.FILL
-                if (iv != null) { p.color = COL[iv[2]]; c.drawCircle(30f, y - 8f, 9f, p) }
-                p.color = fg; p.textSize = 22f; p.typeface = if (iv == null) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                c.drawText(text, if (iv != null) 52f else 20f, y, p)
+            shown.forEachIndexed { i, (text, kind) ->
+                p.style = Paint.Style.FILL; p.textSize = 22f
+                p.color = if (kind == 1) 0xFFC2185B.toInt() else fg
+                p.typeface = if (kind == 2) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
+                c.drawText(text, 20f, 36f + i * 32f, p)
             }
             return b
         }
 
         /** The ring of services/widget.html on a transparent bitmap; 1.0 of the bot image = 100 units. */
-        fun ring(d: Schedule, m: Int, night: Boolean, px: Int = 460): Bitmap {
+        fun ring(d: Schedule, m: Int, night: Boolean, px: Int = 460, dynamic: Boolean = false, offset: Int = 0): Bitmap {
             val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
             val c = Canvas(b)
             c.translate(px / 2f, px / 2f); c.scale(px / 230f, px / 230f)
@@ -213,8 +249,13 @@ class RingWidget : AppWidgetProvider() {
                 c.drawLine(x1, y1, x2, y2, p)
             }
             val dayNo = Math.floorDiv(m, 1440)
-            for (a in d.dayArcs(dayNo)) arc(a[0], a[1], 60f, 100f, COL[a[2]])  // today
-            if (d.published(dayNo + 1)) for (a in d.dayArcs(dayNo + 1)) arc(a[0], a[1], 102f, 108f, COL[a[2]])  // tomorrow, only when known
+            if (dynamic) {
+                // Прогноз: before the hand = tomorrow (grey while unpublished), after it = rest of today, thin outer overlay.
+                for (a in d.faceArcs(m)) arc(a[0], a[1], 60f, 100f, COL[a[2]])
+                for (a in d.overlayArcs(m)) arc(a[0], a[1], 102f, 108f, COL[a[2]])
+            } else {
+                for (a in d.dayArcs(dayNo + offset)) arc(a[0], a[1], 60f, 100f, COL[a[2]])  // Доба: one day
+            }
             val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
             text.color = Color.WHITE; text.textSize = 10f
             for (i in 0 until 24) { val (x, y) = pt(i * 60f + 30, 80f); c.drawText("%02d".format(i), x, y + 4f, text) }
@@ -224,15 +265,17 @@ class RingWidget : AppWidgetProvider() {
             line(0f, 55f, 105f, 4f)
             p.xfermode = null
             val cm = Math.floorMod(m, 1440).toFloat()
-            p.color = BLUE; line(cm, 55f, 105f, 4f)
-            val (ex, ey) = pt(cm, 105f)
-            p.style = Paint.Style.FILL; c.drawCircle(ex, ey, 4.5f, p)
-            p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Color.WHITE; c.drawCircle(ex, ey, 4.5f, p)
+            if (offset == 0) {  // no hand on tomorrow's ring
+                p.color = BLUE; line(cm, 55f, 105f, 4f)
+                val (ex, ey) = pt(cm, 105f)
+                p.style = Paint.Style.FILL; c.drawCircle(ex, ey, 4.5f, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Color.WHITE; c.drawCircle(ex, ey, 4.5f, p)
+            }
             val fg = if (night) 0xFFEEEEEE.toInt() else 0xFF222222.toInt()
             val muted = if (night) 0xFFAAAAAA.toInt() else 0xFF555555.toInt()
             text.color = fg; text.textSize = 18f; c.drawText(d.q, 0f, -8f, text)
-            text.color = muted; text.textSize = 11f; c.drawText("Сьогодні", 0f, 12f, text)
-            val day = java.time.Instant.ofEpochSecond(d.t).atZone(Schedule.KYIV).toLocalDate().plusDays(Math.floorDiv(m, 1440).toLong())
+            text.color = muted; text.textSize = 11f; c.drawText(if (dynamic) "Прогноз (24 год)" else if (offset == 1) "Завтра" else "Сьогодні", 0f, 12f, text)
+            val day = java.time.Instant.ofEpochSecond(d.t).atZone(Schedule.KYIV).toLocalDate().plusDays((Math.floorDiv(m, 1440) + offset).toLong())
             text.textSize = 8f; text.typeface = Typeface.DEFAULT
             c.drawText(day.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")), 0f, 26f, text)
             return b

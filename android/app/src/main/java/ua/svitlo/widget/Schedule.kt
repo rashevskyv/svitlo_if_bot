@@ -72,8 +72,15 @@ data class Schedule(val t: Long, val q: String, val s: String) {
     /** The 48 slots of [day] (0 = day 0 of the data) as merged arcs [from, to, state] in minutes. */
     fun dayArcs(day: Int): List<IntArray> = merge((0 until 48).map { intArrayOf(it * 30, it * 30 + 30, state(day, it)) })
 
-    /** Intervals of known state of [day]: [from, to, state] in minutes. */
-    fun intervals(day: Int): List<IntArray> = dayArcs(day).filter { it[2] != 0 }
+    /** Outage intervals of [day] as the bot's list view: off and possible together, [from, to] in minutes. */
+    fun outages(day: Int): List<IntArray> {
+        val r = ArrayList<IntArray>()
+        for (k in 0 until 48) if (state(day, k) >= 2) { val p = r.lastOrNull(); if (p != null && p[1] == k * 30) p[1] += 30 else r.add(intArrayOf(k * 30, k * 30 + 30)) }
+        return r
+    }
+
+    /** Some half hours known, some not (the bot adds "Дані часткові"). */
+    fun partial(day: Int): Boolean = published(day) && (0 until 48).any { state(day, it) == 0 }
 
     companion object {
         // "Europe/Kiev": the old name exists on every tzdata; "Europe/Kyiv" only since 2022b (old phones crash).

@@ -12,8 +12,10 @@ class Prefs(context: Context) {
     var data: String? get() = p.getString("data", null); set(v) = p.edit().putString("data", v).apply()
     var updateChecked: Long get() = p.getLong("updateChecked", 0); set(v) = p.edit().putLong("updateChecked", v).apply()
     var latestVersion: Long get() = p.getLong("latestVersion", 0); set(v) = p.edit().putLong("latestVersion", v).apply()
-    /** Widget view: 0 ring, 1 line, 2 list. */
-    var view: Int get() = p.getInt("view", 0); set(v) = p.edit().putInt("view", v).apply()
+    /** Widget view, same four as the bot: 0 Доба (classic ring), 1 Прогноз (24 h ring), 2 Лінія, 3 Список. */
+    var mode: Int get() = p.getInt("mode", 0); set(v) = p.edit().putInt("mode", v).apply()
+    /** Kyiv date (yyyy-mm-dd) on which the user switched the "Доба" ring to tomorrow; only counts on that date. */
+    var tomorrowOn: String? get() = p.getString("tomorrowOn", null); set(v) = p.edit().putString("tomorrowOn", v).apply()
     // Notifications (sent by the bot): schedule update, and minutes before power off / on (0 = off).
     var notifSched: Boolean get() = p.getBoolean("notifSched", false); set(v) = p.edit().putBoolean("notifSched", v).apply()
     var notifOff: Int get() = p.getInt("notifOff", 0); set(v) = p.edit().putInt("notifOff", v).apply()
