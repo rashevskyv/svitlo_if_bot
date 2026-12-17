@@ -107,12 +107,12 @@ def fmt_left(delta):
 
 
 def icon_text(delta):
-    """Under an hour: minutes (45м). Else whole hours + one ' per quarter hour: 2:17 -> 2', 2:35 -> 2'', 2:55 -> 3."""
+    """Under an hour: minutes (5хв, 45х). Else whole hours + one ' per quarter hour: 2:17 -> 2', 2:35 -> 2'', 2:55 -> 3."""
     if delta is None:
         return "∞"
     m = int(delta.total_seconds() // 60)
     if m < 60:
-        return f"{m}м"
+        return f"{m}хв" if m < 10 else f"{m}х"  # two digits: no room for "хв"
     q = round(delta.total_seconds() / 900)
     h, t = divmod(q, 4)
     return str(h) + "'" * t
