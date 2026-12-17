@@ -58,7 +58,6 @@ class ScheduleWindow:
         self.win = None
         self.hits = []
         self.drag = None
-        self.day = 0  # 0 today, 1 tomorrow
         self._after = None
         self._minute = ""
         self.dyn = []  # (canvas text item, now -> text): the only things that change every second
@@ -148,10 +147,6 @@ class ScheduleWindow:
         grip = e.x > W - 22 and e.y > H - 22
         self.cv.config(cursor="hand2" if over else "size_nw_se" if grip else "")
 
-    def set_day(self, d):
-        self.day = d
-        self.draw()
-
     def set_mode(self, m):
         self.app.cfg["mode"] = m
         self.app.save()
@@ -218,33 +213,31 @@ class ScheduleWindow:
         self.hits.append((W - 46, 8, W - 14, 38, self.hide))
         cv.create_line(0, HEADER, W, HEADER, fill="#242832")
 
-        # tabs: day + view
+        # view switch
         y0, y1 = HEADER + 8, HEADER + 8 + 28
-        d0 = data["date_today"] if data else ""
-        d1 = data["date_tomorrow"] if data else ""
-        lab = lambda s: f"{s[8:10]}.{s[5:7]}" if len(s) >= 10 else ""
-        self.button(14, y0, 104, y1, f"Сьогодні {lab(d0)}".strip(), lambda: self.set_day(0), self.day == 0, (FONT, 9, "bold"))
-        has_tomorrow = bool(tomorrow) and any(x != "unknown" for x in tomorrow)  # like the bot: no tomorrow image until it is published
-        if not has_tomorrow:
-            self.day = 0
-        else:
-            self.button(110, y0, 190, y1, f"Завтра {lab(d1)}".strip(), lambda: self.set_day(1), self.day == 1, (FONT, 9, "bold"))
         mode = cfg["mode"]
-        self.button(W - 168, y0, W - 94, y1, "Кільце", lambda: self.set_mode("classic"), mode == "classic", (FONT, 9, "bold"))
-        self.button(W - 88, y0, W - 14, y1, "Список", lambda: self.set_mode("list"), mode == "list", (FONT, 9, "bold"))
+        for k, (m, name) in enumerate((("classic", "Кільце"), ("line", "Лінія"), ("list", "Список"))):
+            self.button(14 + k * 80, y0, 88 + k * 80, y1, name, lambda m=m: self.set_mode(m), mode == m, (FONT, 9, "bold"))
 
         bx0, by0, bx1, by1 = 0, HEADER + TABS + 6, W, H - FOOT - POWER
-        half = (today if self.day == 0 else tomorrow) if today else None
-        if not half:
+        lab = lambda s: f"{s[8:10]}.{s[5:7]}" if len(s) >= 10 else ""
+        if not today:
             cv.create_text(W / 2, (by0 + by1) / 2, text="Оберіть чергу в налаштуваннях\nабо зачекайте на дані",
                            font=(FONT, 11), fill=MUTED, justify="center")
-        elif all(s == "unknown" for s in half):
-            cv.create_text(W / 2, (by0 + by1) / 2, text="Графік на цей день\nще не опубліковано",
-                           font=(FONT, 12), fill=MUTED, justify="center")
-        elif mode == "classic":
-            self.ring(half, bx0, by0, bx1, by1, now, queue, today, tomorrow, d0, d1)
         else:
-            self.listing(half, bx0, by0, bx1, by1, now)
+            # like the bot: tomorrow only once its schedule is published
+            days = [("Сьогодні " + lab(data["date_today"]), today, True)]
+            if tomorrow and any(x != "unknown" for x in tomorrow):
+                days.append(("Завтра " + lab(data["date_tomorrow"]), tomorrow, False))
+            if all(x == "unknown" for x in today) and len(days) == 1:
+                cv.create_text(W / 2, (by0 + by1) / 2, text="Графік на сьогодні\nще не опубліковано",
+                               font=(FONT, 12), fill=MUTED, justify="center")
+            elif mode == "classic":
+                self.rings(days, bx0, by0, bx1, by1, now, queue, today, tomorrow)
+            elif mode == "line":
+                self.lines(days, bx0, by0, bx1, by1, now, today, tomorrow)
+            else:
+                self.listing(days, bx0, by0, bx1, by1, now)
 
         self.power_row(W, H - FOOT - POWER + 4)
 
@@ -282,40 +275,105 @@ class ScheduleWindow:
         self.app.set_low_power(not self.app.cfg["low_power"])
         self.draw()
 
-    def ring(self, half, x0, y0, x1, y1, now, queue, today, tomorrow, d0, d1):
+    def rings(self, days, x0, y0, x1, y1, now, queue, today, tomorrow):
+        """One ring per published day: side by side in a wide window, stacked in a narrow one."""
+        w, h = x1 - x0, y1 - y0
+        n = len(days)
+        wide = w >= h * 1.15
+        for k, (label, half, is_today) in enumerate(days):
+            if n == 1:
+                box = (x0, y0, x1, y1)
+            elif wide:
+                box = (x0 + k * w / 2, y0, x0 + (k + 1) * w / 2, y1)
+            else:
+                box = (x0, y0 + k * h / 2, x1, y0 + (k + 1) * h / 2)
+            self.ring(label, half, is_today, *box, now, queue, today, tomorrow, compact=n > 1)
+
+    def ring(self, label, half, is_today, x0, y0, x1, y1, now, queue, today, tomorrow, compact):
         cv = self.cv
+        cv.create_text((x0 + x1) / 2, y0 + 10, text=label, font=(FONT, 9, "bold"), fill="#B8BEC9")
+        y0 += 18
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        R = min(x1 - x0, y1 - y0) / 2 - 12
-        th = max(R * 0.26, 18)
+        R = min(x1 - x0, y1 - y0) / 2 - 10
+        if R < 40:
+            return
+        th = max(R * 0.26, 14)
         r = R - th / 2
-        marker = None
-        if self.day == 0:
-            marker = (now.hour * 60 + now.minute) / 1440 * 360  # per minute: one render a minute
+        marker = (now.hour * 60 + now.minute) / 1440 * 360 if is_today else None  # one render a minute
         size = int(R + 12) * 2
         img = self.photo(("ring", int(R), int(th), tuple(half), marker), lambda: self.ring_image(half, R, th, size, marker))
         cv.create_image(cx - size / 2, cy - size / 2, anchor="nw", image=img)
         step = 1 if R > 170 else 3
-        for h in range(0, 24, step):
-            a = math.radians(90 - (h + 0.5) * 15)
-            cv.create_text(cx + r * math.cos(a), cy - r * math.sin(a), text=f"{h:02d}",
-                           font=(FONT, max(7, int(R / 22)), "bold"), fill="#FFFFFF")
+        for hh in range(0, 24, step):
+            a = math.radians(90 - (hh + 0.5) * 15)
+            cv.create_text(cx + r * math.cos(a), cy - r * math.sin(a), text=f"{hh:02d}",
+                           font=(FONT, max(6, int(R / 22)), "bold"), fill="#FFFFFF")
         inner = R - th
-        # centre
-        big = max(16, int(inner / 3.2))
-        cv.create_text(cx, cy - inner * 0.42, text=queue, font=(FONT, big, "bold"), fill=TEXT)
-        if self.day == 0:
-            state, nxt, when = self.app.analyze(today, tomorrow, now)
-            cv.create_text(cx, cy - inner * 0.08, text=STATE[state], font=(FONT, max(9, int(inner / 9)), "bold"),
-                           fill=RING[state] if state != "unknown" else MUTED)
-            if when:
-                cd = lambda n: hms(when - n)
-                self.dyn.append((cv.create_text(cx, cy + inner * 0.22, text=cd(now),
-                                                font=(FONT, max(14, int(inner / 4.2)), "bold"), fill=TEXT), cd))
-                cv.create_text(cx, cy + inner * 0.5, text=f"до {when:%H:%M} ({'увімк.' if nxt == 'on' else 'вимк.'})",
-                               font=(FONT, max(8, int(inner / 11))), fill=MUTED)
-        else:
-            cv.create_text(cx, cy + inner * 0.1, text="Завтра", font=(FONT, max(10, int(inner / 7)), "bold"), fill="#B8BEC9")
-            cv.create_text(cx, cy + inner * 0.38, text=f"{d1[8:10]}.{d1[5:7]}.{d1[:4]}", font=(FONT, max(8, int(inner / 10))), fill=MUTED)
+        if not is_today:
+            cv.create_text(cx, cy, text="Завтра", font=(FONT, max(9, int(inner / 6)), "bold"), fill="#B8BEC9")
+            return
+        cv.create_text(cx, cy - inner * 0.42, text=queue, font=(FONT, max(12, int(inner / 3.2)), "bold"), fill=TEXT)
+        state, nxt, when = self.app.analyze(today, tomorrow, now)
+        cv.create_text(cx, cy - inner * 0.08, text=STATE[state], font=(FONT, max(8, int(inner / 9)), "bold"),
+                       fill=RING[state] if state != "unknown" else MUTED)
+        if when:
+            cd = lambda n: hms(when - n)
+            self.dyn.append((cv.create_text(cx, cy + inner * 0.24, text=cd(now),
+                                            font=(FONT, max(10, int(inner / 4.2)), "bold"), fill=TEXT), cd))
+            cv.create_text(cx, cy + inner * 0.52, text=f"до {when:%H:%M} ({'увімк.' if nxt == 'on' else 'вимк.'})",
+                           font=(FONT, max(7, int(inner / 11))), fill=MUTED)
+
+    def lines(self, days, x0, y0, x1, y1, now, today, tomorrow):
+        """One horizontal bar (48 half-hour cells) per published day, hour ticks below, 'now' on today's."""
+        cv = self.cv
+        W = int(x1 - x0 - 36)
+        n = len(days)
+        bh = 36
+        blk = bh + 62
+        top = y0 + max((y1 - y0 - blk * n) / 2, 0)
+        for k, (label, half, is_today) in enumerate(days):
+            y = top + k * blk
+            cv.create_text(18, y + 8, anchor="w", text=label, font=(FONT, 10, "bold"), fill=TEXT)
+            marker = (now.hour * 60 + now.minute) / 1440 if is_today else None
+            img = self.photo(("bar", W, bh, tuple(half), marker), lambda: self.bar_image(half, W, bh, marker))
+            cv.create_image(18, y + 22, anchor="nw", image=img)
+            step = 1 if W > 700 else 3
+            for hh in range(0, 25, step):
+                cv.create_text(18 + hh / 24 * W, y + 22 + bh + 22, text=str(hh), font=(FONT, 8), fill=MUTED)
+            if is_today:
+                state, nxt, when = self.app.analyze(today, tomorrow, now)
+                if when:
+                    msg = lambda n, st=state, nx=nxt, wh=when: f"{STATE[st]} · до {wh:%H:%M} ({'увімк.' if nx == 'on' else 'вимк.'}) · {hms(wh - n)}"
+                else:
+                    msg = lambda n, st=state: STATE[st]
+                item = cv.create_text(W + 18, y + 8, anchor="e", text=msg(now), font=(FONT, 9, "bold"),
+                                      fill=RING[state] if state != "unknown" else MUTED)
+                self.dyn.append((item, msg))
+
+    @staticmethod
+    def bar_image(half, W, bh, marker):
+        pad = 8  # room for the marker above/below the bar
+        w, h = W * SS, (bh + 2 * pad) * SS
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        bar = Image.new("RGBA", (w, bh * SS), (0, 0, 0, 0))
+        d = ImageDraw.Draw(bar)
+        cw = w / 48
+        for i, st in enumerate(half):
+            d.rectangle((i * cw, 0, (i + 1) * cw, bh * SS), fill=rgb(RING[st]))
+        for i in range(1, 48):  # transparent gaps, wider on the hour
+            x = i * cw
+            d.line((x, 0, x, bh * SS), fill=(0, 0, 0, 0), width=int(SS * (1.6 if i % 2 == 0 else 0.9)))
+        mask = Image.new("L", (w, bh * SS), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, bh * SS - 1), 10 * SS, fill=255)
+        bar.putalpha(Image.composite(bar.getchannel("A"), Image.new("L", bar.size, 0), mask))
+        im.paste(bar, (0, pad * SS))
+        if marker is not None:
+            d2 = ImageDraw.Draw(im)
+            x = marker * w
+            d2.line((x, 0, x, h), fill=(255, 255, 255, 255), width=3 * SS)
+            e = 5 * SS
+            d2.ellipse((x - e, h - 2 * e, x + e, h), fill=(33, 150, 243, 255), outline=(255, 255, 255, 255), width=2 * SS)
+        return im.resize((W, bh + 2 * pad), Image.LANCZOS)
 
     @staticmethod
     def ring_image(half, R, th, size, marker):
@@ -342,42 +400,47 @@ class ScheduleWindow:
                       fill=(33, 150, 243, 255), outline=(255, 255, 255, 255), width=2 * SS)
         return im.resize((size, size), Image.LANCZOS)
 
-    def listing(self, half, x0, y0, x1, y1, now):
+    def listing(self, days, x0, y0, x1, y1, now):
+        """Intervals of every published day, one section per day."""
         cv = self.cv
         W = x1 - x0
-        rows = intervals(half)
-        total_off = sum(e - s for st, s, e in rows if st == "off")
-        cv.create_text(18, y0 + 12, anchor="w", text="Графік відключень", font=(FONT, 11, "bold"), fill=TEXT)
-        if rows:
-            cv.create_text(W - 18, y0 + 12, anchor="e", text=f"Без світла: {dur(total_off)}" if total_off else "",
-                           font=(FONT, 9), fill=MUTED)
-        top = y0 + 34
-        if not rows:
-            self.rr(14, top, W - 14, top + 70, 16, "#1B3A22")
-            cv.create_text(W / 2, top + 35, text="Відключень не заплановано", font=(FONT, 12, "bold"), fill="#7BD88F")
-            return
-        avail = y1 - top - 4
-        rh = max(44, min(72, avail / len(rows) - 8))
-        cur = now.hour * 2 + (now.minute >= 30) if self.day == 0 else -1
-        for k, (st, s, e) in enumerate(rows):
-            y = top + k * (rh + 8)
-            if y + rh > y1 + 2:
-                cv.create_text(W / 2, y + 8, text=f"… ще {len(rows) - k}", font=(FONT, 9), fill=MUTED)
-                break
-            active = s <= cur < e
-            self.rr(14, y, W - 14, y + rh, 14, PILL[st], outline="#FFFFFF" if active else "", width=2)
-            e_h = "00:00" if e == 48 else hm(e)
-            cv.create_text(30, y + rh * 0.36, anchor="w", text=f"{hm(s)}  —  {e_h}",
-                           font=(FONT, int(max(13, min(20, rh / 3))), "bold"), fill="#FFFFFF")
-            sub = "Можливі інтервали" if st == "possible" else "Відключення"
-            if active:
-                end = datetime.combine(now.date(), datetime.min.time()) + timedelta(minutes=30 * e)
-                text = lambda n, sub=sub, end=end: f"{sub} · лишилось {hms(end - n)}"
-            else:
+        secs = [(label, intervals(half), is_today) for label, half, is_today in days]
+        rows_n = sum(max(len(r), 1) for _, r, _ in secs)
+        head = 28
+        avail = y1 - y0 - head * len(secs) - 8 * (rows_n)
+        rh = max(40, min(64, avail / max(rows_n, 1)))
+        y = y0 + 4
+        for label, rows, is_today in secs:
+            total = sum(e - s for st, s, e in rows if st == "off")
+            cv.create_text(18, y + 12, anchor="w", text=label, font=(FONT, 11, "bold"), fill=TEXT)
+            if total:
+                cv.create_text(W - 18, y + 12, anchor="e", text=f"Без світла: {dur(total)}", font=(FONT, 9), fill=MUTED)
+            y += head
+            if not rows:
+                self.rr(14, y, W - 14, y + rh, 14, "#1B3A22")
+                cv.create_text(W / 2, y + rh / 2, text="Відключень не заплановано", font=(FONT, 11, "bold"), fill="#7BD88F")
+                y += rh + 8
+                continue
+            cur = now.hour * 2 + (now.minute >= 30) if is_today else -1
+            for k, (st, s_, e) in enumerate(rows):
+                if y + rh > y1 + 2:
+                    cv.create_text(W / 2, y + 6, text=f"… ще {len(rows) - k}", font=(FONT, 9), fill=MUTED)
+                    return
+                active = s_ <= cur < e
+                self.rr(14, y, W - 14, y + rh, 14, PILL[st], outline="#FFFFFF" if active else "", width=2)
+                e_h = "00:00" if e == 48 else hm(e)
+                cv.create_text(30, y + rh * 0.36, anchor="w", text=f"{hm(s_)}  —  {e_h}",
+                               font=(FONT, int(max(12, min(18, rh / 3))), "bold"), fill="#FFFFFF")
+                sub = "Можливі інтервали" if st == "possible" else "Відключення"
                 text = None
-            item = cv.create_text(30, y + rh * 0.74, anchor="w", text=text(now) if text else sub, font=(FONT, 9), fill="#FFE0EC")
-            if text:
-                self.dyn.append((item, text))
-            bw = 64
-            self.rr(W - 30 - bw, y + rh / 2 - 13, W - 30, y + rh / 2 + 13, 8, "#FFFFFF")
-            cv.create_text(W - 30 - bw / 2, y + rh / 2, text=dur(e - s), font=(FONT, 9, "bold"), fill=PILL[st])
+                if active:
+                    end = datetime.combine(now.date(), datetime.min.time()) + timedelta(minutes=30 * e)
+                    text = lambda n, sub=sub, end=end: f"{sub} · лишилось {hms(end - n)}"
+                item = cv.create_text(30, y + rh * 0.74, anchor="w", text=text(now) if text else sub,
+                                      font=(FONT, 9), fill="#FFE0EC")
+                if text:
+                    self.dyn.append((item, text))
+                bw = 64
+                self.rr(W - 30 - bw, y + rh / 2 - 12, W - 30, y + rh / 2 + 12, 8, "#FFFFFF")
+                cv.create_text(W - 30 - bw / 2, y + rh / 2, text=dur(e - s_), font=(FONT, 9, "bold"), fill=PILL[st])
+                y += rh + 8
