@@ -214,9 +214,9 @@ class RingWidget : AppWidgetProvider() {
                 val off = iv.filter { it[2] == 2 }.sumOf { it[1] - it[0] }
                 rows.add("$title ${date.plusDays((dn - day).toLong()).format(f)}" + (if (off > 0) " · без світла ${dur(off)}" else "") to 0)
                 if (!d.published(dn)) rows.add("Дані графіка відсутні" to 1)
-                else if (iv.isEmpty()) rows.add("Відключень не заплановано" to 0xFF2E7D32.toInt())
+                else if (iv.isEmpty()) rows.add("Відключень не заплановано" to (if (night) 0xFF81C784.toInt() else 0xFF2E7D32.toInt()))
                 for (x in iv) rows.add("${hm(x[0])} — ${hm(x[1] % 1440)}   ${dur(x[1] - x[0])}" + (if (x[2] == 3) "  (можливо)" else "") to
-                    if (x[2] == 3) 0xFF0288D1.toInt() else 0xFFC2185B.toInt())
+                    if (x[2] == 3) (if (night) 0xFF4FC3F7.toInt() else 0xFF0288D1.toInt()) else (if (night) 0xFFF06292.toInt() else 0xFFC2185B.toInt()))
             }
             add(day, "Сьогодні")
             if (d.published(day + 1)) add(day + 1, "Завтра")
@@ -226,9 +226,8 @@ class RingWidget : AppWidgetProvider() {
             shown.forEachIndexed { i, (text, col) ->
                 p.style = Paint.Style.FILL; p.textSize = 22f
                 p.color = if (col == 0 || col == 1) fg else col
-                p.typeface = if (col == 0 && !text.startsWith("Відключень")) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                if (col == 0 && text.startsWith("Відключень")) p.color = 0xFF2E7D32.toInt()
-                c.drawText(text, 20f, 36f + i * 32f, p)
+                p.typeface = if (col == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                                c.drawText(text, 20f, 36f + i * 32f, p)
             }
             return b
         }
@@ -262,12 +261,13 @@ class RingWidget : AppWidgetProvider() {
             }
             val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
             text.color = Color.WHITE; text.textSize = 10f
-            for (i in 0 until 24) { val (x, y) = pt(i * 60f + 30, 80f); c.drawText("%02d".format(i), x, y + 4f, text) }
             // Hour dividers and the midnight bar are gaps: cut them out so the home screen shows through.
             p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
             for (i in 0 until 24) { line(i * 60f, 60f, 100f, .8f); line(i * 60f + 30f, 60f, 100f, .4f) }  // hour gaps all equal, half-hour gaps thinner
             line(0f, 55f, 105f, 4f)
             p.xfermode = null
+            // digits after the gaps are cut, so a half-hour gap never strikes through a number
+            for (i in 0 until 24) { val (x, y) = pt(i * 60f + 30, 80f); c.drawText("%02d".format(i), x, y + 4f, text) }
             val cm = Math.floorMod(m, 1440).toFloat()
             if (offset == 0) {  // no hand on tomorrow's ring
                 p.color = BLUE; line(cm, 55f, 105f, 4f)
