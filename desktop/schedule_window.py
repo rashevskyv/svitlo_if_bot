@@ -3,6 +3,7 @@ ring ("classic") and interval list ("list"). Can be pinned above other windows."
 import ctypes
 import math
 import tkinter as tk
+from tkinter import font as tkfont
 from datetime import date, datetime, timedelta
 
 from PIL import Image, ImageDraw, ImageTk
@@ -547,7 +548,8 @@ class ScheduleWindow:
                                       font=(FONT, 9), fill="#FFE0EC")
                 if text:
                     self.dyn.append((item, text))
-                bw = 64
+                badge = dur(e - s_)
+                bw = max(64, tkfont.Font(family=FONT, size=9, weight="bold").measure(badge) + 24)  # fit the text
                 self.rr(W - 30 - bw, y + rh / 2 - 12, W - 30, y + rh / 2 + 12, 8, "#FFFFFF")
-                cv.create_text(W - 30 - bw / 2, y + rh / 2, text=dur(e - s_), font=(FONT, 9, "bold"), fill=PILL[st])
+                cv.create_text(W - 30 - bw / 2, y + rh / 2, text=badge, font=(FONT, 9, "bold"), fill=PILL[st])
                 y += rh + 8
