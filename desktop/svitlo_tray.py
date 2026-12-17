@@ -108,7 +108,7 @@ def fmt_left(delta):
 
 
 def icon_text(delta):
-    """-> (text, segs). Under an hour: (":28", None). Else (hours, 0..11): hours inside a ring of 12 five-minute segments, filled clockwise from 12 o'clock (3 per quarter hour)."""
+    """-> (text, segs). Under an hour: (":28", None). Else (hours, 0..11): hours inside a ring of 12 five-minute segments, the grey elapsed part grows clockwise from 12 o'clock, the coloured rest ends at 12 (3 segments per quarter hour)."""
     if delta is None:
         return "∞", None
     m = int(delta.total_seconds() // 60)
@@ -127,7 +127,7 @@ def make_icon(text, color, segs=None):
     if segs is not None:  # ring of 12 x 5 min; filled part in the state colour
         box = (3 * S, 3 * S, 61 * S, 61 * S)
         for i in range(12):
-            d.arc(box, -90 + 30 * i + 2, -90 + 30 * (i + 1) - 2, fill=color if i < segs else "#3C3C3C", width=7 * S)
+            d.arc(box, -90 + 30 * i + 2, -90 + 30 * (i + 1) - 2, fill=color if i >= 12 - segs else "#3C3C3C", width=7 * S)
         inner = 38
     size = 52 if segs is None else 40
     while size > 12:  # biggest bold font that fits
