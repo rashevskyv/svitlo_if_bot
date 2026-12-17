@@ -3,12 +3,19 @@ package ua.svitlo.widget
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -16,111 +23,212 @@ import android.widget.Switch
 import android.widget.TextView
 import android.webkit.WebView
 import com.google.firebase.messaging.FirebaseMessaging
+import java.time.ZonedDateTime
 
 /**
- * One screen: the live schedule page from the bot on top (a tap on the widget or a push opens it),
- * the settings under it: paste the "Живий графік у браузері" link, press the button, add the widget.
+ * Four tabs on a dark screen. Графік: the live schedule from the bot and, under it, the widget view buttons
+ * (Коло | Лінія | Список, and for Коло Доба | Прогноз). Вигляд: widget preview and update. Черга: region, queue,
+ * link override, save. Сповіщення: the notification settings.
  */
 class MainActivity : Activity() {
     private lateinit var live: WebView
-    private lateinit var scroller: ScrollView
+    private lateinit var graphScroll: ScrollView
     private lateinit var status: TextView
-    private lateinit var update: Button
+    private lateinit var update: TextView
+    private lateinit var previewBox: FrameLayout
+    private lateinit var input: EditText
     private lateinit var sched: Switch
     private lateinit var off: Spinner
     private lateinit var on: Spinner
+    private lateinit var regionSpin: Spinner
+    private lateinit var queueSpin: Spinner
+    private val pages = ArrayList<View>()
+    private val tabs = ArrayList<TextView>()
+    private var regions = listOf<Pair<Pair<String, String>, List<String>>>()  // ((id, name), queues)
+    private var wantQueue: String? = null
 
-    companion object { private val CHOICES = listOf(0, 5, 10, 15, 30, 60) }
+    companion object {
+        private val CHOICES = listOf(0, 5, 10, 15, 30, 60)
+        private const val BG = 0xFF14161B.toInt()
+        private const val CARD = 0xFF1F232B.toInt()
+        private const val SEG = 0xFF2A2F39.toInt()
+        private const val TEXT = 0xFFF2F4F8.toInt()
+        private const val MUTED = 0xFF8B93A1.toInt()
+        private const val ACCENT = 0xFFFF8A2B.toInt()
+        private const val ON_ACCENT = 0xFF1A1206.toInt()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, r: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
+
+    private fun label(t: String, sp: Float = 13f, color: Int = MUTED, bold: Boolean = false) = TextView(this).apply {
+        text = t; textSize = sp; setTextColor(color); if (bold) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        setPadding(0, dp(4), 0, dp(4))
+    }
+
+    private fun card(vararg views: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = rounded(CARD, 20); setPadding(dp(16), dp(14), dp(16), dp(16))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        views.forEach { addView(it) }
+    }
+
+    private fun style(tv: TextView, selected: Boolean) {
+        tv.setTextColor(if (selected) ON_ACCENT else TEXT); tv.background = rounded(if (selected) ACCENT else SEG, 14)
+    }
+
+    /** A segmented button row; the selected segment is orange, the others dark. */
+    private fun segmented(items: List<String>, cur: Int, sp: Float, padV: Int, onSel: (Int) -> Unit) = LinearLayout(this).apply {
+        val row = this
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2)
+        items.forEachIndexed { i, t ->
+            addView(TextView(this@MainActivity).apply {
+                text = t; textSize = sp; gravity = Gravity.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(dp(8), dp(padV), dp(8), dp(padV)); style(this, i == cur)
+                setOnClickListener { for (k in 0 until row.childCount) style(row.getChildAt(k) as TextView, k == i); onSel(i) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i < items.size - 1) marginEnd = dp(8) })
+        }
+    }
+
+    private fun darkAdapter(items: List<String>) = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+        init { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        private fun paint(v: View, bg: Int) = (v as TextView).apply { setTextColor(TEXT); textSize = 16f; setPadding(dp(14), dp(12), dp(14), dp(12)); setBackgroundColor(bg) }
+        override fun getView(p: Int, c: View?, parent: ViewGroup): View = paint(super.getView(p, c, parent), Color.TRANSPARENT)
+        override fun getDropDownView(p: Int, c: View?, parent: ViewGroup): View = paint(super.getDropDownView(p, c, parent), CARD)
+    }
+
+    private fun dark(s: Spinner) = s.apply {
+        background = rounded(SEG, 14); setPopupBackgroundDrawable(rounded(CARD, 14))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
+    }
+
+    private fun page(vararg views: View) = ScrollView(this).apply {
+        isFillViewport = false; visibility = View.GONE
+        addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)); views.forEach { addView(it) }
+        })
+    }
+
+    private fun button(t: String, onClick: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 16f; gravity = Gravity.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD
+        style(this, true); setPadding(dp(16), dp(14), dp(16), dp(14)); setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+    }
+
+    private fun select(i: Int) {
+        pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
+        tabs.forEachIndexed { k, t -> t.setTextColor(if (k == i) ACCENT else MUTED); t.typeface = if (k == i) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT }
+        if (i == 1) refreshPreview()
+    }
 
     private fun showUpdate() {
-        update.visibility = if (Updater.available(this)) android.view.View.VISIBLE else android.view.View.GONE
+        update.visibility = if (Updater.available(this)) View.VISIBLE else View.GONE
         RingWidget.redraw(this)
+    }
+
+    /** The widget as it is on the home screen, drawn from the same RemoteViews, on a wallpaper-like tile. */
+    private fun refreshPreview() {
+        previewBox.removeAllViews()
+        try {
+            val (rv, _) = RingWidget.views(this, ZonedDateTime.now(Schedule.KYIV))
+            previewBox.addView(rv.apply(this, previewBox))
+        } catch (e: Exception) { /* no preview is better than a crash */ }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        actionBar?.hide()  // Android 15 draws the content under the title bar and it covered the ring
+        actionBar?.hide()  // Android 15 draws the content under the title bar
+        window.statusBarColor = BG; window.navigationBarColor = CARD
         val prefs = Prefs(this)
-        val pad = (16 * resources.displayMetrics.density).toInt()
         // The bot's /w page is laid out 370 x 240 CSS px; fit it to the screen width.
-        val liveHeight = (resources.displayMetrics.widthPixels - 2 * pad) * 250 / 370
+        val liveHeight = (resources.displayMetrics.widthPixels - dp(32)) * 250 / 370
         live = WebView(this).apply {
             settings.javaScriptEnabled = true  // the page draws the ring with its own script
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true
-            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            // The ring must be in view when the page is ready, whatever moved the screen meanwhile.
+            setBackgroundColor(Color.TRANSPARENT)
             webViewClient = object : android.webkit.WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) { scroller.scrollTo(0, 0) }
+                override fun onPageFinished(view: WebView?, url: String?) { graphScroll.scrollTo(0, 0) }
             }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, liveHeight)
+            layoutParams = LinearLayout.LayoutParams(-1, liveHeight)
         }
         showLive(prefs.link)
-        val input = EditText(this).apply { hint = "http://72.56.126.242:8080/w?r=…&q=…"; setText(intent?.dataString ?: prefs.link ?: "") }
-        status = TextView(this)
-        // Region and queue come from the bot's /w/regions; they build the same link as the pasted one.
-        regionSpin = Spinner(this); queueSpin = Spinner(this)
-        regionSpin.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
+        status = label("", 13f, MUTED).apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
+        input = EditText(this).apply {
+            hint = "http://72.56.126.242:8080/w?r=…&q=…"; setText(intent?.dataString ?: prefs.link ?: "")
+            setTextColor(TEXT); setHintTextColor(MUTED); textSize = 14f; background = rounded(SEG, 14); setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        regionSpin = dark(Spinner(this)); queueSpin = dark(Spinner(this))
+        regionSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 val qs = regions.getOrNull(pos)?.second ?: return
-                queueSpin.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, qs)
+                queueSpin.adapter = darkAdapter(qs)
                 queueSpin.setSelection(qs.indexOf(wantQueue).coerceAtLeast(0)); wantQueue = null
             }
-            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+            override fun onNothingSelected(p: AdapterView<*>?) {}
         }
         loadRegions(prefs)
-        val save = Button(this).apply { text = "Зберегти"; setOnClickListener {
-            val typed = input.text.toString().trim()
-            // A link typed or pasted by hand wins; otherwise the pickers decide.
-            save(if (typed.isNotEmpty() && typed != prefs.link) typed else pickedLink(prefs) ?: typed)
-        } }
-        update = Button(this).apply {
-            text = "⬆ Оновити застосунок"; visibility = android.view.View.GONE
-            setOnClickListener { status.text = Updater.install(this@MainActivity) }
+        update = button("⬆ Оновити застосунок") { status.text = Updater.install(this@MainActivity) }.apply { visibility = View.GONE }
+        previewBox = FrameLayout(this).apply {
+            background = rounded(0xFF5B8DB8.toInt(), 16); setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(170))
         }
         // Notifications: the bot sends them, so they come even when Telegram notifications are off.
-        sched = Switch(this).apply { text = "Сповіщати, коли графік оновився"; isChecked = prefs.notifSched }
-        off = minutes(prefs.notifOff); on = minutes(prefs.notifOn)
-        scroller = ScrollView(this).apply {
+        sched = Switch(this).apply {
+            text = "Сповіщати, коли графік оновився"; isChecked = prefs.notifSched; setTextColor(TEXT); textSize = 15f
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(ACCENT, MUTED))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(0x66FF8A2B, 0x33FFFFFF))
+            setPadding(0, dp(6), 0, dp(10))
+        }
+        off = dark(minutes(prefs.notifOff)); on = dark(minutes(prefs.notifOn))
+
+        // Widget view buttons: apply to the widget at once.
+        val kind = segmented(listOf("Доба", "Прогноз"), prefs.ringKind, 14f, 8) { prefs.ringKind = it; RingWidget.redraw(this) }
+            .apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10); visibility = if (prefs.viewType == 0) View.VISIBLE else View.GONE }
+        val type = segmented(listOf("Коло", "Лінія", "Список"), prefs.viewType, 16f, 12) {
+            prefs.viewType = it; kind.visibility = if (it == 0) View.VISIBLE else View.GONE; RingWidget.redraw(this)
+        }
+        val queueName = Schedule.parse(prefs.data)?.q
+
+        pages += page(
+            label("Світло" + (queueName?.let { " · черга $it" } ?: ""), 22f, TEXT, true),
+            live,
+            card(label("Вигляд на віджеті"), type, kind).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12) },
+        ).also { graphScroll = it }
+        pages += page(
+            card(label("Так виглядає віджет"), previewBox),
+            card(label("Як додати віджет", 14f, TEXT, true),
+                label("Утримуйте пусте місце на головному екрані, виберіть «Віджети» і перетягніть «Світло». Найкращий розмір 4 × 2. Вигляд обирається на вкладці «Графік».")),
+            update,
+        )
+        pages += page(
+            card(label("Область"), regionSpin, label("Черга"), queueSpin),
+            card(label("Або вставте посилання «Живий графік у браузері» з бота"), input),
+            button("Зберегти") { saveFromForm(prefs) },
+        )
+        pages += page(
+            card(sched, label("Перед вимкненням світла"), off, label("Перед увімкненням світла"), on),
+            button("Зберегти") { saveFromForm(prefs) },
+        )
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(CARD)
+            listOf("Графік", "Вигляд", "Черга", "Сповіщення").forEachIndexed { i, t ->
+                addView(TextView(this@MainActivity).apply {
+                    text = t; textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(14)); tag = "tab$i"
+                    setOnClickListener { select(i) }
+                }.also { tabs += it }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+        }
+        val body = FrameLayout(this).apply { pages.forEach { addView(it) } }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(BG)
             // The content is drawn edge to edge: keep it clear of the status and navigation bars.
             setOnApplyWindowInsetsListener { v, i -> v.setPadding(0, i.systemWindowInsetTop, 0, i.systemWindowInsetBottom); i }
-        }
-        setContentView(scroller.apply { addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
-            // The screen starts at the top: without this the first focus goes to the link field and the ScrollView jumps down to it.
-            isFocusableInTouchMode = true; descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS; requestFocus()
-            addView(TextView(this@MainActivity).apply { text = "Світло"; textSize = 22f })
-            addView(live)
-            addView(TextView(this@MainActivity).apply {
-                text = "1. Виберіть область і чергу та натисніть «Зберегти».\n" +
-                    "2. Додайте віджет «Світло» на головний екран."
-            })
-            addView(TextView(this@MainActivity).apply { text = "Область" }); addView(regionSpin)
-            addView(TextView(this@MainActivity).apply { text = "Черга" }); addView(queueSpin)
-            addView(TextView(this@MainActivity).apply { text = "Вигляд графіка на віджеті" })
-            fun picker(items: List<String>, cur: Int, set: (Int) -> Unit) = Spinner(this@MainActivity).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items)
-                setSelection(cur)
-                onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
-                        if (pos != cur) { set(pos); RingWidget.redraw(this@MainActivity) }
-                    }
-                    override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
-                }
-            }
-            val kind = picker(listOf("Доба", "Прогноз (24 год)"), prefs.ringKind) { prefs.ringKind = it }
-            kind.visibility = if (prefs.viewType == 0) android.view.View.VISIBLE else android.view.View.GONE
-            addView(picker(listOf("Коло", "Лінія", "Список"), prefs.viewType) { prefs.viewType = it
-                kind.visibility = if (it == 0) android.view.View.VISIBLE else android.view.View.GONE })
-            addView(kind)
-            addView(TextView(this@MainActivity).apply { text = "Або вставте посилання «Живий графік у браузері» з бота:" })
-            addView(input)
-            addView(TextView(this@MainActivity).apply { text = "\nСповіщення"; textSize = 18f })
-            addView(sched)
-            addView(TextView(this@MainActivity).apply { text = "Перед вимкненням світла" }); addView(off)
-            addView(TextView(this@MainActivity).apply { text = "Перед увімкненням світла" }); addView(on)
-            addView(save); addView(status); addView(update)
-        }) })
-        scroller.post { scroller.scrollTo(0, 0) }
+            // The screen starts at the top: without this the first focus goes to a field and the page jumps down to it.
+            isFocusableInTouchMode = true; descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS; requestFocus()
+            addView(body, LinearLayout.LayoutParams(-1, 0, 1f)); addView(status); addView(bar)
+        })
+        select(0)
         status.text = if (prefs.data != null) "Збережено. Віджет оновлюється сам." else ""
         Thread {
             val v = Updater.latest(prefs.link ?: Prefs.DEFAULT_BASE)
@@ -137,35 +245,31 @@ class MainActivity : Activity() {
     override fun onDestroy() { live.destroy(); super.onDestroy() }
 
     private fun showLive(link: String?) {
-        if (link == null || Prefs.topicFor(link) == null) { live.visibility = android.view.View.GONE; return }
-        live.visibility = android.view.View.VISIBLE
+        if (link == null || Prefs.topicFor(link) == null) { live.visibility = View.GONE; return }
+        live.visibility = View.VISIBLE
         if (live.url != link) live.loadUrl(link)
     }
-
-    private lateinit var regionSpin: Spinner
-    private lateinit var queueSpin: Spinner
-    private var regions = listOf<Pair<Pair<String, String>, List<String>>>()  // ((id, name), queues)
-    private var wantQueue: String? = null
 
     private fun serverBase(prefs: Prefs) = prefs.link?.let { Uri.parse(it).buildUpon().path("").clearQuery().build().toString() } ?: Prefs.DEFAULT_BASE
 
     private fun loadRegions(prefs: Prefs) {
-        val link = prefs.link
-        val uri = link?.let { Uri.parse(it) }
         Thread {
             try {
                 val arr = org.json.JSONObject(Prefs.regions(serverBase(prefs))).getJSONArray("regions")
                 val list = (0 until arr.length()).map { arr.getJSONObject(it) }.map { o ->
                     (o.getString("id") to o.getString("name")) to o.getJSONArray("queues").let { a -> (0 until a.length()).map { a.getString(it) } }
                 }
-                runOnUiThread {
-                    regions = list
-                    wantQueue = uri?.getQueryParameter("q")
-                    regionSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, list.map { it.first.second })
-                    regionSpin.setSelection(list.indexOfFirst { it.first.first == uri?.getQueryParameter("r") }.coerceAtLeast(0))
-                }
+                runOnUiThread { applyRegions(list, prefs.link) }
             } catch (e: Exception) { runOnUiThread { status.text = "Список областей не завантажено: ${e.message}. Вставте посилання." } }
         }.start()
+    }
+
+    internal fun applyRegions(list: List<Pair<Pair<String, String>, List<String>>>, link: String?) {
+        val uri = link?.let { Uri.parse(it) }
+        regions = list
+        wantQueue = uri?.getQueryParameter("q")
+        regionSpin.adapter = darkAdapter(list.map { it.first.second })
+        regionSpin.setSelection(list.indexOfFirst { it.first.first == uri?.getQueryParameter("r") }.coerceAtLeast(0))
     }
 
     private fun pickedLink(prefs: Prefs): String? {
@@ -175,8 +279,16 @@ class MainActivity : Activity() {
     }
 
     private fun minutes(current: Int) = Spinner(this).apply {
-        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, CHOICES.map { if (it == 0) "Не сповіщати" else "За $it хв" })
+        adapter = darkAdapter(CHOICES.map { if (it == 0) "Не сповіщати" else "За $it хв" })
         setSelection(CHOICES.indexOf(current).coerceAtLeast(0))
+    }
+
+    /** One save for the queue and the notification settings: a link typed by hand wins, otherwise the pickers decide. */
+    private fun saveFromForm(prefs: Prefs) {
+        val typed = input.text.toString().trim()
+        val link = if (typed.isNotEmpty() && typed != prefs.link) typed else pickedLink(prefs) ?: typed
+        if (link.isEmpty()) { status.text = "Спершу виберіть область і чергу на вкладці «Черга»."; return }
+        save(link)
     }
 
     private fun save(link: String) {
