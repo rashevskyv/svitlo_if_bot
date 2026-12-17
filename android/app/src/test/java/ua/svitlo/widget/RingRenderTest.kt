@@ -31,6 +31,18 @@ class RingRenderTest {
         }
     }
 
+    @Test fun lineAndListSkipUnpublishedTomorrow() {
+        val t = LocalDateTime.parse("2026-11-24T00:00").atZone(Schedule.KYIV).toEpochSecond()
+        val today = "1111112222221111111111112222222111111111111111111".take(48)
+        val one = Schedule(t, "5.2", today)
+        val two = Schedule(t, "5.2", today + today)
+        val unknown = Schedule(t, "5.2", today + "0".repeat(48))
+        assertEquals(false, unknown.published(1)); assertEquals(true, two.published(1))
+        assertEquals(RingWidget.lineView(one, 130, false).height, RingWidget.lineView(unknown, 130, false).height)
+        assert(RingWidget.lineView(two, 130, false).height > RingWidget.lineView(one, 130, false).height)
+        assert(RingWidget.listView(two, 130, true).height > RingWidget.listView(unknown, 130, true).height)
+    }
+
     /** The whole widget layout (icons, "до" line, duration) to build/widget-<state>.png, to compare with the web page. */
     @Test fun widgetLayout() {
         val ctx = RuntimeEnvironment.getApplication()

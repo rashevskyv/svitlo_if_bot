@@ -96,6 +96,17 @@ class MainActivity : Activity() {
             })
             addView(TextView(this@MainActivity).apply { text = "Область" }); addView(regionSpin)
             addView(TextView(this@MainActivity).apply { text = "Черга" }); addView(queueSpin)
+            addView(TextView(this@MainActivity).apply { text = "Вигляд графіка на віджеті" })
+            addView(Spinner(this@MainActivity).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Коло", "Лінія", "Список"))
+                setSelection(prefs.view)
+                onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
+                        if (pos != prefs.view) { prefs.view = pos; RingWidget.redraw(this@MainActivity) }
+                    }
+                    override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+                }
+            })
             addView(TextView(this@MainActivity).apply { text = "Або вставте посилання «Живий графік у браузері» з бота:" })
             addView(input)
             addView(TextView(this@MainActivity).apply { text = "\nСповіщення"; textSize = 18f })

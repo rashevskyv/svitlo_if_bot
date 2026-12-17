@@ -84,7 +84,11 @@ class RingWidget : AppWidgetProvider() {
                 val m = data.minutes(now); val i = data.slotIndex(now); val c = data.stateAt(i)
                 val j = if (i < 0) -1 else data.nextChange(i)
                 val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                v.setImageViewBitmap(R.id.ring, ring(data, m, night))
+                v.setImageViewBitmap(R.id.ring, when (Prefs(context).view) {
+                    1 -> lineView(data, m, night)
+                    2 -> listView(data, m, night)
+                    else -> ring(data, m, night)
+                })
                 icon(v, R.id.status, c)
                 v.setInt(R.id.bar, "setBackgroundColor", COL[c])
                 v.setViewVisibility(R.id.old, if (i < 0) View.VISIBLE else View.GONE)
@@ -124,6 +128,71 @@ class RingWidget : AppWidgetProvider() {
             v.setContentDescription(id, NAMES[c])
         }
 
+        private fun hm(x: Int) = "%02d:%02d".format(x / 60, x % 60)
+
+        /** Transparent bitmap with a rounded scrim (same colours as the ring centre) and a text paint. */
+        private fun card(w: Int, h: Int, night: Boolean): Triple<Bitmap, Canvas, Paint> {
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            p.color = if (night) 0xCC202124.toInt() else 0xD9FFFFFF.toInt()
+            c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 24f, 24f, p)
+            p.textAlign = Paint.Align.LEFT
+            p.color = if (night) 0xFFEEEEEE.toInt() else 0xFF222222.toInt()
+            return Triple(b, c, p)
+        }
+
+        /** "Line" view: a bar of 48 half-hour cells for today, a second one for tomorrow only when it is published. */
+        fun lineView(d: Schedule, m: Int, night: Boolean): Bitmap {
+            val day = Math.floorDiv(m, 1440)
+            val two = d.published(day + 1)
+            val (b, c, p) = card(520, if (two) 270 else 135, night)
+            val fg = p.color
+            fun bar(dn: Int, top: Float, title: String, now: Int?) {
+                p.color = fg; p.textSize = 20f; p.style = Paint.Style.FILL; p.typeface = Typeface.DEFAULT_BOLD
+                c.drawText(title, 20f, top, p)
+                val y = top + 10f
+                for (a in d.dayArcs(dn)) for (k in a[0] / 30 until a[1] / 30) {
+                    p.color = COL[a[2]]; c.drawRect(20f + k * 10f, y, 20f + k * 10f + 9f, y + 40f, p)
+                }
+                p.color = fg; p.textSize = 15f; p.typeface = Typeface.DEFAULT; p.textAlign = Paint.Align.CENTER
+                for (h in 0..24 step 3) {  // hour ticks every 3 h
+                    c.drawRect(20f + h * 20f - 1f, y + 40f, 20f + h * 20f + 1f, y + 48f, p)
+                    if (h < 24) c.drawText("%02d".format(h), 20f + h * 20f, y + 66f, p)
+                }
+                p.textAlign = Paint.Align.LEFT
+                if (now != null) {
+                    val x = 20f + now / 1440f * 480f
+                    p.color = BLUE; p.strokeWidth = 4f; p.style = Paint.Style.STROKE; c.drawLine(x, y - 6f, x, y + 46f, p)
+                    p.style = Paint.Style.FILL; c.drawCircle(x, y - 6f, 6f, p)
+                }
+            }
+            val date = java.time.Instant.ofEpochSecond(d.t).atZone(Schedule.KYIV).toLocalDate().plusDays(day.toLong())
+            val f = DateTimeFormatter.ofPattern("dd.MM")
+            bar(day, 32f, "Сьогодні ${date.format(f)}  ·  ${d.q}", Math.floorMod(m, 1440))
+            if (two) bar(day + 1, 148f, "Завтра ${date.plusDays(1).format(f)}", null)
+            return b
+        }
+
+        /** "List" view: intervals of today, then of tomorrow when it is published. */
+        fun listView(d: Schedule, m: Int, night: Boolean): Bitmap {
+            val day = Math.floorDiv(m, 1440)
+            val rows = ArrayList<Pair<String, IntArray?>>()
+            rows.add("Сьогодні · ${d.q}" to null); d.intervals(day).forEach { rows.add("${hm(it[0])}–${hm(it[1])}  ${NAMES[it[2]]}" to it) }
+            if (d.published(day + 1)) { rows.add("Завтра" to null); d.intervals(day + 1).forEach { rows.add("${hm(it[0])}–${hm(it[1])}  ${NAMES[it[2]]}" to it) } }
+            val shown = if (rows.size > 14) rows.take(13) + ("…" to null) else rows  // ponytail: cap keeps the text readable; scroll view if anyone needs more
+            val (b, c, p) = card(440, 20 + shown.size * 32, night)
+            val fg = p.color
+            shown.forEachIndexed { i, (text, iv) ->
+                val y = 36f + i * 32f
+                p.style = Paint.Style.FILL
+                if (iv != null) { p.color = COL[iv[2]]; c.drawCircle(30f, y - 8f, 9f, p) }
+                p.color = fg; p.textSize = 22f; p.typeface = if (iv == null) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                c.drawText(text, if (iv != null) 52f else 20f, y, p)
+            }
+            return b
+        }
+
         /** The ring of services/widget.html on a transparent bitmap; 1.0 of the bot image = 100 units. */
         fun ring(d: Schedule, m: Int, night: Boolean, px: Int = 460): Bitmap {
             val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
@@ -143,8 +212,9 @@ class RingWidget : AppWidgetProvider() {
                 p.style = Paint.Style.STROKE; p.strokeWidth = w; p.strokeCap = Paint.Cap.ROUND
                 c.drawLine(x1, y1, x2, y2, p)
             }
-            for (a in d.faceArcs(m)) arc(a[0], a[1], 60f, 100f, COL[a[2]])
-            for (a in d.overlayArcs(m)) arc(a[0], a[1], 102f, 108f, COL[a[2]])
+            val dayNo = Math.floorDiv(m, 1440)
+            for (a in d.dayArcs(dayNo)) arc(a[0], a[1], 60f, 100f, COL[a[2]])  // today
+            if (d.published(dayNo + 1)) for (a in d.dayArcs(dayNo + 1)) arc(a[0], a[1], 102f, 108f, COL[a[2]])  // tomorrow, only when known
             val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
             text.color = Color.WHITE; text.textSize = 10f
             for (i in 0 until 24) { val (x, y) = pt(i * 60f + 30, 80f); c.drawText("%02d".format(i), x, y + 4f, text) }
@@ -161,7 +231,7 @@ class RingWidget : AppWidgetProvider() {
             val fg = if (night) 0xFFEEEEEE.toInt() else 0xFF222222.toInt()
             val muted = if (night) 0xFFAAAAAA.toInt() else 0xFF555555.toInt()
             text.color = fg; text.textSize = 18f; c.drawText(d.q, 0f, -8f, text)
-            text.color = muted; text.textSize = 11f; c.drawText("Прогноз (24 год)", 0f, 12f, text)
+            text.color = muted; text.textSize = 11f; c.drawText("Сьогодні", 0f, 12f, text)
             val day = java.time.Instant.ofEpochSecond(d.t).atZone(Schedule.KYIV).toLocalDate().plusDays(Math.floorDiv(m, 1440).toLong())
             text.textSize = 8f; text.typeface = Typeface.DEFAULT
             c.drawText(day.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")), 0f, 26f, text)

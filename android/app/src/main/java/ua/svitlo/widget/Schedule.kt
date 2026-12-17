@@ -66,6 +66,15 @@ data class Schedule(val t: Long, val q: String, val s: String) {
 
     private fun state(day: Int, k: Int) = stateAt(day * 48 + k)
 
+    /** True when the day has at least one known half hour; a day that is all unknown is never drawn. */
+    fun published(day: Int): Boolean = (0 until 48).any { state(day, it) != 0 }
+
+    /** The 48 slots of [day] (0 = day 0 of the data) as merged arcs [from, to, state] in minutes. */
+    fun dayArcs(day: Int): List<IntArray> = merge((0 until 48).map { intArrayOf(it * 30, it * 30 + 30, state(day, it)) })
+
+    /** Intervals of known state of [day]: [from, to, state] in minutes. */
+    fun intervals(day: Int): List<IntArray> = dayArcs(day).filter { it[2] != 0 }
+
     companion object {
         // "Europe/Kiev": the old name exists on every tzdata; "Europe/Kyiv" only since 2022b (old phones crash).
         val KYIV: ZoneId = ZoneId.of("Europe/Kiev")

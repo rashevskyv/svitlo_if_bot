@@ -12,6 +12,8 @@ class Prefs(context: Context) {
     var data: String? get() = p.getString("data", null); set(v) = p.edit().putString("data", v).apply()
     var updateChecked: Long get() = p.getLong("updateChecked", 0); set(v) = p.edit().putLong("updateChecked", v).apply()
     var latestVersion: Long get() = p.getLong("latestVersion", 0); set(v) = p.edit().putLong("latestVersion", v).apply()
+    /** Widget view: 0 ring, 1 line, 2 list. */
+    var view: Int get() = p.getInt("view", 0); set(v) = p.edit().putInt("view", v).apply()
     // Notifications (sent by the bot): schedule update, and minutes before power off / on (0 = off).
     var notifSched: Boolean get() = p.getBoolean("notifSched", false); set(v) = p.edit().putBoolean("notifSched", v).apply()
     var notifOff: Int get() = p.getInt("notifOff", 0); set(v) = p.edit().putInt("notifOff", v).apply()
