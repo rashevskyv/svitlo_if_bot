@@ -20,7 +20,7 @@ PILL = {"off": "#C2185B", "possible": "#0288D1"}
 STATE = {"on": "Світло є", "off": "Світла немає", "possible": "Можливе відключення", "unknown": "Немає даних"}
 FONT = "Segoe UI"
 ICONS = "Segoe MDL2 Assets"
-HEADER, TABS, FOOT = 46, 40, 30
+HEADER, TABS, FOOT, POWER = 46, 40, 30, 46
 
 
 def hms(delta):
@@ -229,7 +229,7 @@ class ScheduleWindow:
         self.button(W - 168, y0, W - 94, y1, "Кільце", lambda: self.set_mode("classic"), mode == "classic", (FONT, 9, "bold"))
         self.button(W - 88, y0, W - 14, y1, "Список", lambda: self.set_mode("list"), mode == "list", (FONT, 9, "bold"))
 
-        bx0, by0, bx1, by1 = 0, HEADER + TABS + 6, W, H - FOOT
+        bx0, by0, bx1, by1 = 0, HEADER + TABS + 6, W, H - FOOT - POWER
         half = (today if self.day == 0 else tomorrow) if today else None
         if not half:
             cv.create_text(W / 2, (by0 + by1) / 2, text="Оберіть чергу в налаштуваннях\nабо зачекайте на дані",
@@ -241,6 +241,8 @@ class ScheduleWindow:
             self.ring(half, bx0, by0, bx1, by1, now, queue, today, tomorrow, d0, d1)
         else:
             self.listing(half, bx0, by0, bx1, by1, now)
+
+        self.power_row(W, H - FOOT - POWER + 4)
 
         # footer: legend + live time
         fy = H - FOOT / 2
@@ -255,6 +257,26 @@ class ScheduleWindow:
                 x += 70
         self.rr(W - 78, fy - 10, W - 36, fy + 10, 10, ACCENT)
         cv.create_text(W - 57, fy, text=queue, font=(FONT, 9, "bold"), fill="#1A1206")
+
+    def power_row(self, W, y):
+        """Switch for the Windows Power Saver plan while the power is off + what it is doing now."""
+        on = self.app.cfg["low_power"]
+        active = on and self.app.last_state == "off"
+        status = ("Активна зараз: ПК працює в економному режимі" if active
+                  else "Увімкнеться, коли зникне світло" if on else "Вимкнено")
+        self.rr(14, y, W - 14, y + POWER - 8, 14, CARD)
+        self.cv.create_text(30, y + 13, anchor="w", text="Економія енергії", font=(FONT, 10, "bold"), fill=TEXT)
+        self.cv.create_text(30, y + 29, anchor="w", text=status, font=(FONT, 8),
+                            fill="#7BD88F" if active else MUTED)
+        x1, cy = W - 30, y + (POWER - 8) / 2
+        self.rr(x1 - 40, cy - 11, x1, cy + 11, 11, ACCENT if on else "#3A3F4B")
+        kx = x1 - 12 if on else x1 - 28
+        self.rr(kx - 8, cy - 8, kx + 8, cy + 8, 8, "#FFFFFF")
+        self.hits.append((14, y, W - 14, y + POWER - 8, self.toggle_power))
+
+    def toggle_power(self):
+        self.app.set_low_power(not self.app.cfg["low_power"])
+        self.draw()
 
     def ring(self, half, x0, y0, x1, y1, now, queue, today, tomorrow, d0, d1):
         cv = self.cv

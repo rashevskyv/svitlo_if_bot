@@ -168,6 +168,14 @@ class App:
     def save(self):
         save_cfg(self.cfg)
 
+    def set_low_power(self, on):
+        self.cfg["low_power"] = on
+        self.save()
+        if not on:
+            leave_low_power(self.cfg)
+        self.last_state = None  # tick() re-applies the plan for the current state
+        self.tick()
+
     def region_name(self):
         return REGIONS.get(self.cfg["region"], "")
 
