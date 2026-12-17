@@ -12,6 +12,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from datetime import datetime, timedelta
 from tkinter import ttk
@@ -241,7 +242,7 @@ class App:
                 self.refresh_data()
             self.tick()
             n += 1
-            threading.Event().wait(60)
+            threading.Event().wait(61 - time.time() % 60)  # wake just after each minute starts, with the window
 
     # -- windows --
     def show_settings(self):

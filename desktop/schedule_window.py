@@ -224,7 +224,11 @@ class ScheduleWindow:
         d1 = data["date_tomorrow"] if data else ""
         lab = lambda s: f"{s[8:10]}.{s[5:7]}" if len(s) >= 10 else ""
         self.button(14, y0, 104, y1, f"Сьогодні {lab(d0)}".strip(), lambda: self.set_day(0), self.day == 0, (FONT, 9, "bold"))
-        self.button(110, y0, 190, y1, f"Завтра {lab(d1)}".strip(), lambda: self.set_day(1), self.day == 1, (FONT, 9, "bold"))
+        has_tomorrow = bool(tomorrow) and any(x != "unknown" for x in tomorrow)  # like the bot: no tomorrow image until it is published
+        if not has_tomorrow:
+            self.day = 0
+        else:
+            self.button(110, y0, 190, y1, f"Завтра {lab(d1)}".strip(), lambda: self.set_day(1), self.day == 1, (FONT, 9, "bold"))
         mode = cfg["mode"]
         self.button(W - 168, y0, W - 94, y1, "Кільце", lambda: self.set_mode("classic"), mode == "classic", (FONT, 9, "bold"))
         self.button(W - 88, y0, W - 14, y1, "Список", lambda: self.set_mode("list"), mode == "list", (FONT, 9, "bold"))
