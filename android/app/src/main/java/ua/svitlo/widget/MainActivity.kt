@@ -36,7 +36,7 @@ class MainActivity : Activity() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var graphScroll: ScrollView
     private lateinit var status: TextView
-    private lateinit var update: TextView
+    private lateinit var updateBar: View
     private lateinit var previewBox: FrameLayout
     private lateinit var input: EditText
     private lateinit var sched: Switch
@@ -134,8 +134,8 @@ class MainActivity : Activity() {
         cur = i
     }
 
-    private fun showUpdate() {
-        update.visibility = if (Updater.available(this)) View.VISIBLE else View.GONE
+    internal fun showUpdate() {
+        updateBar.visibility = if (Updater.available(this)) View.VISIBLE else View.GONE
         RingWidget.redraw(this)
     }
 
@@ -145,6 +145,7 @@ class MainActivity : Activity() {
         try {
             val (rv, _) = RingWidget.views(this, ZonedDateTime.now(Schedule.KYIV))
             val v = rv.apply(this, previewBox)
+            v.findViewById<View>(R.id.update)?.visibility = View.GONE  // the fixed update bar says it
             previewBox.addView(v)
             // The Завтра switch works here too: the widget's own click sends a broadcast, so flip it directly.
             v.findViewById<View>(R.id.tomorrow)?.takeIf { it.hasOnClickListeners() }?.setOnClickListener {
@@ -175,7 +176,12 @@ class MainActivity : Activity() {
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
         loadRegions(prefs)
-        update = button("⬆ Оновити застосунок") { status.text = Updater.install(this@MainActivity) }.apply { visibility = View.GONE }
+        // Fixed bar under the tabs, outside the pager: the same on every tab, only when an update exists.
+        updateBar = LinearLayout(this).apply {
+            setBackgroundColor(CARD); setPadding(dp(16), 0, dp(16), dp(12))
+            addView(button("⬆ Оновити застосунок") { status.text = Updater.install(this@MainActivity) }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = 0 })
+            visibility = if (Updater.available(this@MainActivity)) View.VISIBLE else View.GONE
+        }
         previewBox = FrameLayout(this).apply {
             background = rounded(0xFF5B8DB8.toInt(), 16); setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(-1, dp(210)).apply { bottomMargin = dp(12) }
@@ -217,7 +223,6 @@ class MainActivity : Activity() {
             forecastHelp,
             card(label("Як додати віджет", 14f, TEXT, true),
                 label("Утримуйте пусте місце на головному екрані, виберіть «Віджети» і перетягніть «Світло». Найкращий розмір 4 × 2.")),
-            update,
         ).also { graphScroll = it }
         pages += page(
             card(label("Область"), regionSpin, label("Черга"), queueSpin),
@@ -244,7 +249,7 @@ class MainActivity : Activity() {
             setOnApplyWindowInsetsListener { v, i -> v.setPadding(0, i.systemWindowInsetTop, 0, i.systemWindowInsetBottom); i }
             // The screen starts at the top: without this the first focus goes to a field and the page jumps down to it.
             isFocusableInTouchMode = true; descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS; requestFocus()
-            addView(body, LinearLayout.LayoutParams(-1, 0, 1f)); addView(status); addView(bar)
+            addView(body, LinearLayout.LayoutParams(-1, 0, 1f)); addView(status); addView(bar); addView(updateBar)
         })
         select(0); refreshPreview()
         status.text = if (prefs.data != null) "Збережено. Віджет оновлюється сам." else ""
