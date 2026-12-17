@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Raise versionCode for every APK put on the VPS: the app offers an update when the server has a higher one.
-        versionCode = 17
-        versionName = "2.6"  // 2.6: swipe tabs, graph drawn by the widget renderer, three tabs
+        versionCode = 18
+        versionName = "2.7"  // 2.7: colour legend and how to read Прогноз
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

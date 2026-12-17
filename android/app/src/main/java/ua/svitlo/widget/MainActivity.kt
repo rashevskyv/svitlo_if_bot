@@ -120,6 +120,14 @@ class MainActivity : Activity() {
 
     private var cur = 0
 
+    private fun legendRow(color: Int, name: String, text: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(4))
+        addView(View(this@MainActivity).apply { background = rounded(color, 5) }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(12) })
+        addView(TextView(this@MainActivity).apply { this.text = "$name — $text"; textSize = 14f; setTextColor(TEXT) })
+    }
+
+    private lateinit var forecastHelp: View
+
     private fun select(i: Int) {
         pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
         tabs.forEachIndexed { k, t -> t.setTextColor(if (k == i) ACCENT else MUTED); t.typeface = if (k == i) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT }
@@ -182,17 +190,31 @@ class MainActivity : Activity() {
         off = dark(minutes(prefs.notifOff)); on = dark(minutes(prefs.notifOn))
 
         // Widget view buttons: apply to the widget at once.
-        val kind = segmented(listOf("Доба", "Прогноз"), prefs.ringKind, 14f, 8) { prefs.ringKind = it; RingWidget.redraw(this); refreshPreview() }
+        val kind = segmented(listOf("Доба", "Прогноз"), prefs.ringKind, 14f, 8) { prefs.ringKind = it; forecastHelp.visibility = if (it == 1) View.VISIBLE else View.GONE; RingWidget.redraw(this); refreshPreview() }
             .apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10); visibility = if (prefs.viewType == 0) View.VISIBLE else View.GONE }
         val type = segmented(listOf("Коло", "Лінія", "Список"), prefs.viewType, 16f, 12) {
-            prefs.viewType = it; kind.visibility = if (it == 0) View.VISIBLE else View.GONE; RingWidget.redraw(this); refreshPreview()
+            prefs.viewType = it; kind.visibility = if (it == 0) View.VISIBLE else View.GONE
+            forecastHelp.visibility = if (it == 0 && prefs.ringKind == 1) View.VISIBLE else View.GONE; RingWidget.redraw(this); refreshPreview()
         }
+        forecastHelp = card(label("Як читати «Прогноз»", 14f, TEXT, true), label(
+            "Кільце показує наступні 24 години від зараз. Синя стрілка — поточний час.\n\n" +
+            "• Від стрілки за годинником до 00:00 — залишок сьогоднішнього дня.\n" +
+            "• Від 00:00 до стрілки — завтрашній день у ті самі години: видно, що буде завтра на цей час.\n" +
+            "• Якщо графіка на завтра ще немає, ця частина сіра.\n" +
+            "• Тонка зовнішня смужка за стрілкою — завтрашній стан у ті самі години, коли він відрізняється від сьогоднішнього.", 13f, TEXT)
+        ).apply { visibility = if (prefs.viewType == 0 && prefs.ringKind == 1) View.VISIBLE else View.GONE }
         val queueName = Schedule.parse(prefs.data)?.q
 
         pages += page(
             label("Світло" + (queueName?.let { " · черга $it" } ?: ""), 22f, TEXT, true),
             previewBox,
             card(label("Вигляд"), type, kind).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12) },
+            card(label("Що означають кольори", 14f, TEXT, true),
+                legendRow(0xFF4CAF50.toInt(), "Зелений", "світло є"),
+                legendRow(0xFFD32F2F.toInt(), "Червоний", "світла немає"),
+                legendRow(0xFF81D4FA.toInt(), "Блакитний", "можливе відключення"),
+                legendRow(0xFF9E9E9E.toInt(), "Сірий", "даних немає (графік не опублікований)")),
+            forecastHelp,
             card(label("Як додати віджет", 14f, TEXT, true),
                 label("Утримуйте пусте місце на головному екрані, виберіть «Віджети» і перетягніть «Світло». Найкращий розмір 4 × 2.")),
             update,
